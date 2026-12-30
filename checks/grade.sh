@@ -26,7 +26,7 @@ cp -f "$ROOT/solution/reference-src/quill/"*.py "$ROOT/environment/api/quill/"
 sleep 4
 cat "$ROOT/evidence/ac2/grade-ref.log"
 cat "$ROOT/evidence/ac2/grade-empty.log"
-python "$(cygpath -w "$ROOT/checks/combine_grade.py")" "$ROOT_WIN"
+python "$(cygpath -w "$ROOT/ops/combine_grade.py")" "$ROOT_WIN"
 RC=$?
 echo "GRADE_SH ref_rc=$RC1 empty_rc=$RC2"
 exit $RC
