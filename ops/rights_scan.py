@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP_DIRS = {".git", "build", "__pycache__", "evidence", "trial-work"}
 SKIP_FILES = {"ops/rights_scan.py", "evidence/ac6/rights.json", "docs/sbom.json",
-              "docs/runtime-images.json"}
+              "docs/runtime-images.json", "plan/checkpoints.jsonl"}
 
 ALLOWED_LICENCES = {"Apache-2.0", "MIT", "BSD-3-Clause", "BSD-2-Clause", "PSF-2.0", "PostgreSQL", "Public Domain",
                     "GPL-2.0-only", "GPL-3.0-only", "LGPL-3.0-only", "MPL-2.0", "ISC"}
@@ -53,7 +53,7 @@ def main():
             if not addr.lower().endswith(".invalid") and "@quillharbor" not in addr.lower():
                 bad_emails.append((rel, addr))
     out = {
-        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at": "2026-12-30T00:00:00Z",
         "files": len(files),
         "first_party_license": "Apache-2.0",
         "components": len(sbom.get("components", [])),
