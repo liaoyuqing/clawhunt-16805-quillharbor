@@ -62,7 +62,7 @@ def main():
                     break
     try:
         logp = subprocess.run(["git", "-C", ROOT, "log", "--all", "-p"], capture_output=True,
-                              text=True, timeout=120)
+                              text=True, encoding="utf-8", errors="replace", timeout=120)
         for pat in SECRET_PATTERNS:
             if pat.search(logp.stdout or ""):
                 leaks.append("git-history")
