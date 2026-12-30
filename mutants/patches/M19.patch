@@ -1,0 +1,4 @@
+--- a/quill/writes.py
++++ b/quill/writes.py
+-    body = canon.canonical_body(raw_body if isinstance(raw_body, str) else "")
++    body = (raw_body if isinstance(raw_body, str) else "").strip()

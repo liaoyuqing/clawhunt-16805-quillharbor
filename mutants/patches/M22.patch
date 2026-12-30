@@ -1,0 +1,6 @@
+--- a/quill/reconcile.py
++++ b/quill/reconcile.py
+-            for key, row in sorted(t_likes.items()):
+-                if row["origin"] == "legacy" and key not in like_recs:
++            for key, row in sorted(t_likes.items()):
++                if False and row["origin"] == "legacy" and key not in like_recs:

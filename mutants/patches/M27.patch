@@ -1,0 +1,4 @@
+--- a/quill/canon.py
++++ b/quill/canon.py
+-    s = " ".join(nfc(raw).split())
++    s = nfc(raw).strip()

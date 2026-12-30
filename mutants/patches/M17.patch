@@ -1,0 +1,6 @@
+--- a/quill/app.py
++++ b/quill/app.py
+-        if want == cur_mode:
+-            return self._send(200, {"ok": True, "mode": want})
++        if want == cur_mode and False:
++            return self._send(200, {"ok": True, "mode": want})

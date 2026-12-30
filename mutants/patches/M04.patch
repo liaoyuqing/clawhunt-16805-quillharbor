@@ -1,0 +1,4 @@
+--- a/quill/canon.py
++++ b/quill/canon.py
+-    default = {"client": "unknown", "lang": "und", "crossposts": []}
++    default = {"client": "web", "lang": "und", "crossposts": []}

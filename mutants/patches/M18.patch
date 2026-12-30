@@ -1,0 +1,4 @@
+--- a/quill/app.py
++++ b/quill/app.py
+-        if want == "target" and not (st["backfill_complete"] and st["reconcile_ok"]):
++        if want == "target" and not st["backfill_complete"]:

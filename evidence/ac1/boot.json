@@ -1,0 +1,79 @@
+{
+ "runs": [
+  {
+   "run": 1,
+   "up_rc": 0,
+   "probe_rc": 0,
+   "report": {
+    "ok": true,
+    "egress_blocked": true,
+    "mysql_ok": true,
+    "pg_ok": true,
+    "api": {
+     "status": "ok",
+     "write_mode": "dual"
+    },
+    "images": "",
+    "at": "2026-12-30T00:48:12Z"
+   }
+  },
+  {
+   "run": 2,
+   "up_rc": 0,
+   "probe_rc": 0,
+   "report": {
+    "ok": true,
+    "egress_blocked": true,
+    "mysql_ok": true,
+    "pg_ok": true,
+    "api": {
+     "status": "ok",
+     "write_mode": "dual"
+    },
+    "images": "",
+    "at": "2026-12-30T00:48:48Z"
+   }
+  },
+  {
+   "run": 3,
+   "up_rc": 0,
+   "probe_rc": 0,
+   "report": {
+    "ok": true,
+    "egress_blocked": true,
+    "mysql_ok": true,
+    "pg_ok": true,
+    "api": {
+     "status": "ok",
+     "write_mode": "dual"
+    },
+    "images": "",
+    "at": "2026-12-30T00:49:20Z"
+   }
+  }
+ ],
+ "images": {
+  "mysql:8.0": {
+   "id": "sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b",
+   "repo_digest": "mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b"
+  },
+  "postgres:16": {
+   "id": "sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084",
+   "repo_digest": "postgres@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084"
+  },
+  "python:3.11-slim": {
+   "id": "sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d",
+   "repo_digest": "python@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d"
+  },
+  "quillharbor/api:local": {
+   "id": "sha256:846990dbd2ed11333cbb63fbd364c3bd04f8865b5bcf7be8b21d6fcc9daf10e8",
+   "repo_digest": "quillharbor/api@sha256:846990dbd2ed11333cbb63fbd364c3bd04f8865b5bcf7be8b21d6fcc9daf10e8"
+  },
+  "quillharbor/grader:local": {
+   "id": "sha256:00a12bf0bedfe81f82019fd1e469347bb74009ff951fe8c0491e2be42abfe8cd",
+   "repo_digest": "quillharbor/grader@sha256:00a12bf0bedfe81f82019fd1e469347bb74009ff951fe8c0491e2be42abfe8cd"
+  }
+ },
+ "stable": true,
+ "all_ok": true
+}

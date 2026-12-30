@@ -1,0 +1,139 @@
+{
+ "label": "empty",
+ "generated_at": "2026-12-29T23:57:29Z",
+ "duration_ms": 5933,
+ "groups_total": 6,
+ "groups_passed": 0,
+ "checks_total": 6,
+ "checks_passed": 0,
+ "groups": [
+  {
+   "group": "G1",
+   "title": "identity, errors and account states",
+   "passed": false,
+   "checks": 1,
+   "failed": 1,
+   "failures": [
+    {
+     "group": "G1",
+     "name": "group raised an exception",
+     "ok": false,
+     "detail": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}} | groups\n    fn(ctx, name)\n  File \"/checks/g1.py\", line 119, in group_members\n    fresh(ctx, G)\n  File \"/checks/g1.py\", line 54, in fresh\n    raise RuntimeError(\"reset failed: %s %s\" % (status, body))\nRuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'"
+    }
+   ],
+   "error": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}}"
+  },
+  {
+   "group": "G2",
+   "title": "canonical backfill parity",
+   "passed": false,
+   "checks": 1,
+   "failed": 1,
+   "failures": [
+    {
+     "group": "G2",
+     "name": "group raised an exception",
+     "ok": false,
+     "detail": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}} | roups\n    fn(ctx, name)\n  File \"/checks/g1.py\", line 277, in group_backfill\n    fresh(ctx, G)\n  File \"/checks/g1.py\", line 54, in fresh\n    raise RuntimeError(\"reset failed: %s %s\" % (status, body))\nRuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'"
+    }
+   ],
+   "error": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}}"
+  },
+  {
+   "group": "G3",
+   "title": "visibility, timelines, replies and pagination",
+   "passed": false,
+   "checks": 1,
+   "failed": 1,
+   "failures": [
+    {
+     "group": "G3",
+     "name": "group raised an exception",
+     "ok": false,
+     "detail": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}} | n_groups\n    fn(ctx, name)\n  File \"/checks/g1.py\", line 419, in group_reads\n    fresh(ctx, G)\n  File \"/checks/g1.py\", line 54, in fresh\n    raise RuntimeError(\"reset failed: %s %s\" % (status, body))\nRuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'"
+    }
+   ],
+   "error": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}}"
+  },
+  {
+   "group": "G4",
+   "title": "write API and dual-write mirror",
+   "passed": false,
+   "checks": 1,
+   "failed": 1,
+   "failures": [
+    {
+     "group": "G4",
+     "name": "group raised an exception",
+     "ok": false,
+     "detail": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}} | n_groups\n    fn(ctx, name)\n  File \"/checks/g2.py\", line 26, in group_writes\n    fresh(ctx, G)\n  File \"/checks/g1.py\", line 54, in fresh\n    raise RuntimeError(\"reset failed: %s %s\" % (status, body))\nRuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'"
+    }
+   ],
+   "error": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}}"
+  },
+  {
+   "group": "G5",
+   "title": "migration control, drift, cutover and rollback",
+   "passed": false,
+   "checks": 1,
+   "failed": 1,
+   "failures": [
+    {
+     "group": "G5",
+     "name": "group raised an exception",
+     "ok": false,
+     "detail": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}} | oups\n    fn(ctx, name)\n  File \"/checks/g2.py\", line 268, in group_migration\n    fresh(ctx, G)\n  File \"/checks/g1.py\", line 54, in fresh\n    raise RuntimeError(\"reset failed: %s %s\" % (status, body))\nRuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'"
+    }
+   ],
+   "error": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}}"
+  },
+  {
+   "group": "G6",
+   "title": "concurrency, idempotency and reset isolation",
+   "passed": false,
+   "checks": 1,
+   "failed": 1,
+   "failures": [
+    {
+     "group": "G6",
+     "name": "group raised an exception",
+     "ok": false,
+     "detail": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}} | ps\n    fn(ctx, name)\n  File \"/checks/g2.py\", line 461, in group_concurrency\n    fresh(ctx, G)\n  File \"/checks/g1.py\", line 54, in fresh\n    raise RuntimeError(\"reset failed: %s %s\" % (status, body))\nRuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'"
+    }
+   ],
+   "error": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}}"
+  }
+ ],
+ "failures": [
+  {
+   "group": "G1",
+   "name": "group raised an exception",
+   "detail": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}} | groups\n    fn(ctx, name)\n  File \"/checks/g1.py\", line 119, in group_members\n    fresh(ctx, G)\n  File \"/checks/g1.py\", line 54, in fresh\n    raise RuntimeError(\"reset failed: %s %s\" % (status, body))\nRuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'"
+  },
+  {
+   "group": "G2",
+   "name": "group raised an exception",
+   "detail": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}} | roups\n    fn(ctx, name)\n  File \"/checks/g1.py\", line 277, in group_backfill\n    fresh(ctx, G)\n  File \"/checks/g1.py\", line 54, in fresh\n    raise RuntimeError(\"reset failed: %s %s\" % (status, body))\nRuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'"
+  },
+  {
+   "group": "G3",
+   "name": "group raised an exception",
+   "detail": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}} | n_groups\n    fn(ctx, name)\n  File \"/checks/g1.py\", line 419, in group_reads\n    fresh(ctx, G)\n  File \"/checks/g1.py\", line 54, in fresh\n    raise RuntimeError(\"reset failed: %s %s\" % (status, body))\nRuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'"
+  },
+  {
+   "group": "G4",
+   "name": "group raised an exception",
+   "detail": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}} | n_groups\n    fn(ctx, name)\n  File \"/checks/g2.py\", line 26, in group_writes\n    fresh(ctx, G)\n  File \"/checks/g1.py\", line 54, in fresh\n    raise RuntimeError(\"reset failed: %s %s\" % (status, body))\nRuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'"
+  },
+  {
+   "group": "G5",
+   "name": "group raised an exception",
+   "detail": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}} | oups\n    fn(ctx, name)\n  File \"/checks/g2.py\", line 268, in group_migration\n    fresh(ctx, G)\n  File \"/checks/g1.py\", line 54, in fresh\n    raise RuntimeError(\"reset failed: %s %s\" % (status, body))\nRuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'"
+  },
+  {
+   "group": "G6",
+   "name": "group raised an exception",
+   "detail": "RuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'}} | ps\n    fn(ctx, name)\n  File \"/checks/g2.py\", line 461, in group_concurrency\n    fresh(ctx, G)\n  File \"/checks/g1.py\", line 54, in fresh\n    raise RuntimeError(\"reset failed: %s %s\" % (status, body))\nRuntimeError: reset failed: 501 {'error': {'code': 'not_implemented', 'message': 'not implemented'"
+  }
+ ]
+}

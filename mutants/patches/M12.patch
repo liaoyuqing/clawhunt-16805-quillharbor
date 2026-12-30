@@ -1,0 +1,4 @@
+--- a/quill/store.py
++++ b/quill/store.py
+-    raw = ("%s_%s" % (canon.fmt_utc(created_at), post_id)).encode("utf-8")
++    raw = ("%s_0" % canon.fmt_utc(created_at)).encode("utf-8")

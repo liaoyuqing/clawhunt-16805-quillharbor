@@ -1,0 +1,12 @@
+{
+ "ok": true,
+ "egress_blocked": true,
+ "mysql_ok": true,
+ "pg_ok": true,
+ "api": {
+  "status": "ok",
+  "write_mode": "dual"
+ },
+ "images": "",
+ "at": "2026-12-30T00:48:12Z"
+}

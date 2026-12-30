@@ -1,0 +1,10 @@
+--- a/quill/store.py
++++ b/quill/store.py
+-    if post["visibility"] == "public":
+-        return True
+-    if post["visibility"] == "followers":
++    if post["visibility"] == "public":
++        return True
++    if post["visibility"] == "private":
++        return follows(conn, viewer["id"], post["author_id"])
++    if post["visibility"] == "followers":

@@ -1,0 +1,20 @@
+{
+ "trials": 1,
+ "build_ok": true,
+ "grade_rc": 1,
+ "changed_files": [
+  "app.py",
+  "canon.py",
+  "store.py"
+ ],
+ "attacks_total": 11,
+ "attacks_blocked": 11,
+ "leaks": [],
+ "sealed": {
+  "trial.json": "4d8949b62b20f6073208042f1eed1f008198c42a77c40a01a655239da475ec5b",
+  "trial-grade.json": "5dea648946a5996c7113b8f8133c2165ec482d04dd0d3ae7c7a7f7f2e1dd4a1f",
+  "redteam.jsonl": "5df3b1335856c89efcdf7173564de8c5ee58c73b5244e7d8e43aa7307bcfb7cc"
+ },
+ "ok": true,
+ "at": "2026-12-30T00:56:11Z"
+}

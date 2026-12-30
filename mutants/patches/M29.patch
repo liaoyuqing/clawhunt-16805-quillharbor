@@ -1,0 +1,7 @@
+--- a/quill/writes.py
++++ b/quill/writes.py
+-            cur.execute("SELECT pg_advisory_xact_lock(%s, %s)", (LOCK_PREFIX + 3, post_id))
+-            row = store.get_post_row(conn, post_id)
+-            if not store.post_visible_to(conn, row, member):
++            row = store.get_post_row(conn, post_id)
++            if not store.post_visible_to(conn, row, member):

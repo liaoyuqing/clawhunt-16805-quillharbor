@@ -1,0 +1,6 @@
+--- a/quill/model.py
++++ b/quill/model.py
+-            if base in used:
+-                sfx = "_%d" % r["id"]
++            if False:
++                sfx = "_%d" % r["id"]

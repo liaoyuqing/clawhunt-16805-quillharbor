@@ -1,0 +1,4 @@
+--- a/quill/canon.py
++++ b/quill/canon.py
+-    return naive.replace(tzinfo=zone, fold=0).astimezone(timezone.utc)
++    return naive.replace(tzinfo=zone, fold=1).astimezone(timezone.utc)

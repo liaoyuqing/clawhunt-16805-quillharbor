@@ -1,0 +1,6 @@
+--- a/quill/model.py
++++ b/quill/model.py
+-            handle = "former_%d" % r["id"]
+-            display = "Former member"
++            handle = canon.canonical_handle(r.get("handle")) or "former_%d" % r["id"]
++            display = "Former member"

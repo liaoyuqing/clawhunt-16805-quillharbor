@@ -1,0 +1,15 @@
+{
+ "reference": {
+  "groups": 6,
+  "of": 6,
+  "checks": 206,
+  "of_checks": 206
+ },
+ "empty": {
+  "groups": 0,
+  "of": 6,
+  "checks": 0,
+  "of_checks": 6
+ },
+ "ok": true
+}

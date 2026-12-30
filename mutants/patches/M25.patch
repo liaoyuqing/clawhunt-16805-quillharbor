@@ -1,0 +1,12 @@
+--- a/quill/writes.py
++++ b/quill/writes.py
+-            if mode == "target" and row["origin"] == "legacy":
+-                raise ApiError(409, "origin_locked")
+-            if mode != "target":
+-                now_s = canon.now_local_str()
+-                rev, rev_id = legacy.edit_post(
++            if mode == "target" and row["origin"] == "legacy":
++                pass
++            if mode != "target":
++                now_s = canon.now_local_str()
++                rev, rev_id = legacy.edit_post(

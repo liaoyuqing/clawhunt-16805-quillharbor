@@ -1,0 +1,4 @@
+--- a/quill/store.py
++++ b/quill/store.py
+-    order = ORDER_PUBLIC if order_desc else ORDER_ASC
++    order = ORDER_ASC if order_desc else ORDER_PUBLIC

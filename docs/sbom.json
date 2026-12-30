@@ -1,0 +1,63 @@
+{
+ "generated_at": "2026-12-30T00:00:00Z",
+ "format": "CycloneDX-like component list (hand-authored, first-party task)",
+ "components": [
+  {
+   "name": "python",
+   "version": "3.11-slim",
+   "kind": "container-image",
+   "license": "PSF-2.0",
+   "source": "docker.io/library/python"
+  },
+  {
+   "name": "mysql",
+   "version": "8.0",
+   "kind": "container-image",
+   "license": "GPL-2.0-only",
+   "source": "docker.io/library/mysql"
+  },
+  {
+   "name": "postgres",
+   "version": "16",
+   "kind": "container-image",
+   "license": "PostgreSQL",
+   "source": "docker.io/library/postgres"
+  },
+  {
+   "name": "psycopg",
+   "version": "3.2.3",
+   "kind": "library",
+   "license": "LGPL-3.0-only",
+   "source": "pypi.org"
+  },
+  {
+   "name": "pymysql",
+   "version": "1.1.1",
+   "kind": "library",
+   "license": "MIT",
+   "source": "pypi.org"
+  },
+  {
+   "name": "tzdata",
+   "version": "2024.2",
+   "kind": "data",
+   "license": "Apache-2.0",
+   "source": "pypi.org"
+  },
+  {
+   "name": "tzdata-iana",
+   "version": "2024a",
+   "kind": "data",
+   "license": "Public Domain",
+   "source": "IANA via tzdata wheel"
+  },
+  {
+   "name": "quillharbor-first-party",
+   "version": "1.0.0",
+   "kind": "application",
+   "license": "Apache-2.0",
+   "source": "this repository"
+  }
+ ],
+ "notes": "Only the two database images and the Python base image are pulled; psycopg/PyMySQL/tzdata come from the wheel index at image build time. No other third-party code is vendored."
+}

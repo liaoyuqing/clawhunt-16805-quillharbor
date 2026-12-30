@@ -1,0 +1,4 @@
+--- a/quill/writes.py
++++ b/quill/writes.py
+-        recompute_subtree(conn, post_id)
++        pass

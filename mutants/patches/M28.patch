@@ -1,0 +1,6 @@
+--- a/quill/canon.py
++++ b/quill/canon.py
+-def canonical_bio(raw):
+-    s = normalize_text(raw)
++def canonical_bio(raw):
++    s = nfc(raw)

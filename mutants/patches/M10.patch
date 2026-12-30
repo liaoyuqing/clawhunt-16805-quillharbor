@@ -1,0 +1,5 @@
+--- a/quill/canon.py
++++ b/quill/canon.py
+-        if name in known_handles:
+-            out.add(name)
++        out.add(name)

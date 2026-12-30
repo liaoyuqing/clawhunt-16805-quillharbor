@@ -1,0 +1,4 @@
+--- a/quill/writes.py
++++ b/quill/writes.py
+-                    legacy.insert_like(member["id"], post_id, now_s)
++                    pass

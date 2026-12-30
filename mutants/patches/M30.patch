@@ -1,0 +1,6 @@
+--- a/quill/store.py
++++ b/quill/store.py
+-    nxt = None
+-    if len(kept) > limit:
++    nxt = None
++    if len(page) >= 1:

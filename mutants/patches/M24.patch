@@ -1,0 +1,6 @@
+--- a/quill/backfill.py
++++ b/quill/backfill.py
+-            cur.execute("UPDATE migration_state SET backfill_complete=%s, reconcile_ok=false "
+-                        "WHERE id=1", (complete,))
++            cur.execute("UPDATE migration_state SET backfill_complete=%s "
++                        "WHERE id=1", (complete,))

@@ -1,0 +1,4 @@
+--- a/quill/canon.py
++++ b/quill/canon.py
+-    s = "\n".join(line.rstrip(" \t") for line in s.split("\n"))
++    s = s

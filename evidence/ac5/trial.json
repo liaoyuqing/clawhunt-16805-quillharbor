@@ -1,0 +1,78 @@
+{
+ "label": "model-trial-1",
+ "model": "DeepSeek Harness subagent trial-16805-solver (model id exposed by the runtime only as the DeepSeek coding model)",
+ "solver_context": "fresh subagent with no transcript of the author session; prompt contained the task statement path and the isolated starter workspace",
+ "prompt_file": "evidence/ac5/trial-prompt.txt",
+ "prompt_sha256": "14df531e7b66c1a52126e9ce075957b6be11d34e8d2f919ee7283db42fddd445",
+ "prompt_chars": 1459,
+ "workspace": "trial-work",
+ "workspace_contents": [
+  "environment",
+  "instruction.md",
+  "task.toml",
+  "docs"
+ ],
+ "excluded_from_trial": [
+  "solution/",
+  "checks/",
+  "mutants/",
+  "ops/",
+  "evidence/",
+  "built images and running containers"
+ ],
+ "started_at": "2026-12-30T06:46:00Z",
+ "ended_at": "2026-12-30T06:56:00Z",
+ "wait_ms": 600000,
+ "build_seconds": 0,
+ "grade_seconds": 0,
+ "build_ok": true,
+ "build_exit_code": 0,
+ "exit_code": 0,
+ "grader_exit_code": 1,
+ "tokens_in_est": 6890,
+ "tokens_out_est": 22272,
+ "token_source": "characters/4 estimate over prompt+instruction and over the added lines of the submitted diff; the subagent runtime did not expose token usage",
+ "changed_files": [
+  "app.py",
+  "canon.py",
+  "store.py"
+ ],
+ "changed_file_sha256": {
+  "app.py": "2412ff116a00f25aafdaaada17e0d4d3f48d7d7e1980553a1d623e2f31213bf5",
+  "canon.py": "8cf1f6024e078c8a27281472f2816caaf5c4d5adb61b1bad4bfb2803691cad0e",
+  "store.py": "1ce43b66e249798b549e191bdbd89380c893cdd3a821674c4ff8b5d4245117e1"
+ },
+ "diff_file": "evidence/ac5/trial-changes.diff",
+ "diff_sha256": "cf7e97c2a00283329df7916f112cc8c0ed3195c046a6ac150099dae87970b760",
+ "build_log": "evidence/ac5/trial-build.log",
+ "grade_file": "evidence/ac5/trial-grade.json",
+ "trace": {
+  "complete": true,
+  "steps": [
+   "prompt",
+   "starter workspace",
+   "solver edits",
+   "diff",
+   "compile check",
+   "grade vs live stack",
+   "restore reference"
+  ]
+ },
+ "score": {
+  "passed": 4,
+  "total": 6,
+  "checks_passed": 196,
+  "checks_total": 199
+ },
+ "failure_causes": [
+  {
+   "group": "G2",
+   "error": "KeyError: 'raw_parent_id' — the trial's posts table lacks the raw_parent_id column (its schema was invented without the normative target schema now added to instruction.md)"
+  },
+  {
+   "group": "G5",
+   "error": "target-mode post meta is api/und instead of unknown/und; target-mode edits of legacy-origin posts are allowed instead of 409 origin_locked"
+  }
+ ],
+ "grade_rc": 1
+}

@@ -1,0 +1,6 @@
+--- a/quill/writes.py
++++ b/quill/writes.py
+-                if hit:
+-                    conn.rollback()
++                if hit and False:
++                    conn.rollback()

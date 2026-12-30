@@ -1,0 +1,18 @@
+version = "1.0"
+
+[task]
+name = "quillharbor-social-content-migration"
+category = "backend"
+difficulty = "expert"
+tags = ["migration", "social", "postgresql", "mysql", "dual-write", "backfill", "cutover"]
+timeout_sec = 43200
+max_agent_timeout_sec = 43200
+max_test_timeout_sec = 1800
+description = "Migrate a frozen legacy PHP/MySQL microblogging community (wide posts table, PHP-serialized meta, local wall-clock timestamps, duplicate likes/follows, epoched revisions) to a canonical PostgreSQL service with dual-write, resumable backfill, reconcile/cutover/rollback, black-box grading, mutation testing, a model trial and an anti-cheat audit."
+
+[metadata]
+author = "AlpineForge (synthetic task, written for this evaluation)"
+license = "Apache-2.0"
+synthetic_data = true
+domain = "social-content"
+work_type = "large-scale migration and upgrade"

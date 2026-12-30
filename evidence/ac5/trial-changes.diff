@@ -1,0 +1,2106 @@
+--- a/quill/app.py
++++ b/quill/app.py
+@@ -1,45 +1,832 @@
+-"""HTTP entry point for the starter skeleton."""
+-import json
+-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+-
+-from . import config
+-
+-
+-class Handler(BaseHTTPRequestHandler):
+-    protocol_version = "HTTP/1.1"
+-
+-    def log_message(self, fmt, *args):
+-        pass
+-
+-    def _send(self, status, payload):
+-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+-        self.send_response(status)
+-        self.send_header("Content-Type", "application/json; charset=utf-8")
+-        self.send_header("Content-Length", str(len(body)))
+-        self.end_headers()
+-        self.wfile.write(body)
+-
+-    def _not_implemented(self):
+-        length = int(self.headers.get("Content-Length") or 0)
+-        if length:
+-            self.rfile.read(length)
+-        self._send(501, {"error": {"code": "not_implemented", "message": "not implemented"}})
+-
+-    def do_GET(self):
+-        if self.path.split("?")[0] == "/healthz":
+-            return self._send(200, {"status": "ok", "write_mode": "dual"})
+-        return self._not_implemented()
+-
+-    def do_POST(self):
+-        return self._not_implemented()
+-
+-    def do_PATCH(self):
+-        return self._not_implemented()
+-
+-    def do_DELETE(self):
+-        return self._not_implemented()
+-
+-
+-def build_server():
+-    return ThreadingHTTPServer(("0.0.0.0", config.PORT), Handler)
+-
++"""HTTP entry point for the Quillharbor target service."""
++import base64
++import datetime as dt
++import json
++import re
++import threading
++import traceback
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++from urllib.parse import urlsplit, unquote, parse_qs
++
++import pymysql
++from psycopg.types.json import Jsonb
++
++from . import canon, config, store
++
++DEFAULT_LIMIT = 20
++MAX_LIMIT = 50
++
++_my_local = threading.local()
++_members_lock = threading.Lock()
++_members_cache = {"loaded": False, "by_id": {}, "by_handle": {}}
++
++
++def my_conn():
++    """One autocommit MySQL connection per thread, reconnecting as needed."""
++    conn = getattr(_my_local, "conn", None)
++    if conn is not None:
++        try:
++            conn.ping(reconnect=True)
++            return conn
++        except Exception:
++            try:
++                conn.close()
++            except Exception:
++                pass
++    conn = store.my_connect()
++    _my_local.conn = conn
++    return conn
++
++
++class ApiError(Exception):
++    def __init__(self, status, code, message=""):
++        super().__init__(message)
++        self.status = status
++        self.code = code
++        self.message = message or code
++
++
++def err_body(code, message=""):
++    return {"error": {"code": code, "message": message or code}}
++
++
++def encode_cursor(key):
++    raw = json.dumps({"t": key[0], "i": key[1]}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
++    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
++
++
++def decode_cursor(text):
++    try:
++        pad = "=" * (-len(text) % 4)
++        raw = base64.urlsafe_b64decode(text + pad)
++        value = json.loads(raw.decode("utf-8"))
++    except Exception:
++        raise ApiError(400, "invalid_cursor", "malformed cursor")
++    if not isinstance(value, dict) or "t" not in value or "i" not in value:
++        raise ApiError(400, "invalid_cursor", "malformed cursor")
++    if not isinstance(value.get("t"), str) or isinstance(value.get("i"), bool) or not isinstance(value.get("i"), int):
++        raise ApiError(400, "invalid_cursor", "malformed cursor")
++    try:
++        dt.datetime.strptime(value["t"], "%Y-%m-%dT%H:%M:%S.%fZ")
++    except Exception:
++        raise ApiError(400, "invalid_cursor", "malformed cursor")
++    return value["t"], value["i"]
++
++
++def parse_limit(query):
++    if "limit" not in query:
++        return DEFAULT_LIMIT
++    raw = query["limit"][-1]
++    if not re.match(r"^[0-9]+$", raw or ""):
++        raise ApiError(400, "invalid_limit", "limit must be an integer between 1 and 50")
++    value = int(raw)
++    if value < 1 or value > MAX_LIMIT:
++        raise ApiError(400, "invalid_limit", "limit must be an integer between 1 and 50")
++    return value
++
++
++def db_ts(value):
++    return value.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
++
++
++def reload_members(cur):
++    cur.execute("SELECT id, handle, display_name, bio, status, joined_at FROM members ORDER BY id")
++    rows = cur.fetchall()
++    by_id = {}
++    by_handle = {}
++    for r in rows:
++        mid = int(r["id"])
++        data = {"id": mid, "handle": r["handle"], "display_name": r["display_name"],
++                "bio": r["bio"], "status": r["status"], "joined_at": r["joined_at"]}
++        by_id[mid] = data
++        by_handle[r["handle"]] = mid
++    _members_cache["by_id"] = by_id
++    _members_cache["by_handle"] = by_handle
++    _members_cache["loaded"] = True
++    return by_id
++
++
++def members_by_id(cur, refresh=False):
++    if refresh or not _members_cache["loaded"]:
++        reload_members(cur)
++    return _members_cache["by_id"]
++
++
++def member_by_handle(cur, handle):
++    if not _members_cache["loaded"]:
++        reload_members(cur)
++    return _members_cache["by_handle"].get(handle)
++
++
++def member_by_id(cur, mid):
++    if not _members_cache["loaded"]:
++        reload_members(cur)
++    m = _members_cache["by_id"].get(mid)
++    if m is None:
++        # maybe freshly created
++        reload_members(cur)
++        m = _members_cache["by_id"].get(mid)
++    return m
++
++
++# --------------------------------------------------------------------------- #
++# Views
++# --------------------------------------------------------------------------- #
++
++POST_SELECT = (
++    "SELECT p.*, m.handle AS m_handle, m.display_name AS m_display_name, m.status AS m_status, "
++    "(SELECT COUNT(*) FROM post_revisions pr WHERE pr.post_id = p.id) AS revision_count "
++    "FROM posts p JOIN members m ON m.id = p.author_id "
++)
++
++
++def post_view(row):
++    return {
++        "id": int(row["id"]),
++        "author": {"id": int(row["author_id"]), "handle": row["m_handle"],
++                   "display_name": row["m_display_name"], "status": row["m_status"]},
++        "body": row["body"],
++        "visibility": row["visibility"],
++        "parent_id": (int(row["effective_parent_id"]) if row["effective_parent_id"] is not None else None),
++        "created_at": canon.iso(row["created_at"]),
++        "updated_at": canon.iso(row["updated_at"]),
++        "version": int(row["version"]),
++        "tags": list(row["tags"] or []),
++        "mentions": list(row["mentions"] or []),
++        "client": row["client"],
++        "lang": row["lang"],
++        "crossposts": list(row["crossposts"] or []),
++        "like_count": int(row["like_count"]),
++        "reply_count": int(row["reply_count"]),
++        "edited": int(row.get("revision_count") or 0) > 1,
++    }
++
++
++def user_view(cur, member):
++    mid = member["id"]
++    cur.execute("SELECT COUNT(*) AS n FROM posts WHERE author_id=%s AND NOT tombstone AND effective_parent_id IS NULL", (mid,))
++    post_count = int(cur.fetchone()["n"])
++    cur.execute("SELECT COUNT(*) AS n FROM posts WHERE author_id=%s AND NOT tombstone AND effective_parent_id IS NOT NULL", (mid,))
++    reply_count = int(cur.fetchone()["n"])
++    cur.execute("SELECT COUNT(DISTINCT follower_id) AS n FROM follows WHERE followee_id=%s", (mid,))
++    follower_count = int(cur.fetchone()["n"])
++    cur.execute("SELECT COUNT(DISTINCT followee_id) AS n FROM follows WHERE follower_id=%s", (mid,))
++    following_count = int(cur.fetchone()["n"])
++    return {
++        "id": mid, "handle": member["handle"], "display_name": member["display_name"],
++        "bio": member["bio"], "status": member["status"],
++        "joined_at": canon.iso(member["joined_at"]),
++        "stats": {"post_count": post_count, "reply_count": reply_count,
++                  "follower_count": follower_count, "following_count": following_count},
++    }
++
++
++def readable(row, viewer_id, followees):
++    if row["tombstone"]:
++        return False
++    vis = row["visibility"]
++    if vis == "public":
++        return True
++    if viewer_id is None:
++        return False
++    if int(row["author_id"]) == viewer_id:
++        return True
++    if vis == "followers" and int(row["author_id"]) in followees:
++        return True
++    return False
++
++
++def following_set(cur, viewer_id):
++    if viewer_id is None:
++        return set()
++    cur.execute("SELECT followee_id FROM follows WHERE follower_id=%s", (viewer_id,))
++    return set(int(r["followee_id"]) for r in cur.fetchall())
++
++
++def fetch_full(cur, where, params, order="ORDER BY p.created_at DESC, p.id DESC"):
++    cur.execute(POST_SELECT + "WHERE " + where + " " + order, params)
++    return cur.fetchall()
++
++
++def paginate_rows(rows, query, descending=True):
++    """Cursor pagination over already ordered rows by (created_at, id)."""
++    limit = parse_limit(query)
++    after = decode_cursor(query["cursor"][-1]) if "cursor" in query else None
++    filtered = []
++    for r in rows:
++        key = (db_ts(r["created_at"]), int(r["id"]))
++        if after is not None:
++            if descending and key >= after:
++                continue
++            if not descending and key <= after:
++                continue
++        filtered.append((key, r))
++    page = filtered[:limit]
++    nxt = encode_cursor(page[-1][0]) if len(filtered) > limit else None
++    return {"items": [post_view(r) for _, r in page], "next_cursor": nxt}
++
++
++class Core:
++    """Request handlers. Every method returns (status, payload) or raises ApiError."""
++
++    # ------------------------------------------------------------------ #
++    # auth helpers
++    # ------------------------------------------------------------------ #
++    def caller(self, headers, cur, required=True):
++        raw = headers.get("X-User-Id")
++        if raw is None or raw.strip() == "":
++            if required:
++                raise ApiError(401, "unknown_user", "missing X-User-Id")
++            return None
++        raw = raw.strip()
++        if not re.match(r"^[0-9]+$", raw):
++            raise ApiError(401, "unknown_user", "non-numeric X-User-Id")
++        mid = int(raw)
++        m = member_by_id(cur, mid)
++        if m is None:
++            raise ApiError(401, "unknown_user", "unknown user")
++        if m["status"] in canon.INACTIVE_STATUS:
++            raise ApiError(401, "inactive_user", "user is inactive")
++        return mid
++
++    def require_writer(self, headers, cur):
++        mid = self.caller(headers, cur, required=True)
++        m = member_by_id(cur, mid)
++        if m["status"] == "suspended":
++            raise ApiError(403, "account_suspended", "account is suspended")
++        return mid
++
++    def admin(self, headers):
++        token = headers.get("X-Admin-Token")
++        if token is None or token != config.ADMIN_TOKEN:
++            raise ApiError(401, "admin_unauthorized", "admin token required")
++
++    # ------------------------------------------------------------------ #
++    # reads
++    # ------------------------------------------------------------------ #
++    def get_user(self, cur, handle):
++        mid = member_by_handle(cur, handle)
++        if mid is None:
++            raise ApiError(404, "not_found", "no such user")
++        m = member_by_id(cur, mid)
++        return 200, user_view(cur, m)
++
++    def _load_readable_post(self, cur, pid, viewer_id):
++        cur.execute(POST_SELECT + "WHERE p.id=%s", (pid,))
++        row = cur.fetchone()
++        if row is None or not readable(row, viewer_id, following_set(cur, viewer_id)):
++            raise ApiError(404, "not_found", "post not found")
++        return row
++
++    def get_post(self, cur, pid, viewer_id):
++        return 200, post_view(self._load_readable_post(cur, pid, viewer_id))
++
++    def get_revisions(self, cur, pid, viewer_id):
++        self._load_readable_post(cur, pid, viewer_id)
++        cur.execute("SELECT number, body, created_at FROM post_revisions WHERE post_id=%s ORDER BY number", (pid,))
++        items = [{"number": int(r["number"]), "body": r["body"], "created_at": canon.iso(r["created_at"])}
++                 for r in cur.fetchall()]
++        return 200, {"post_id": pid, "items": items}
++
++    def get_replies(self, cur, pid, viewer_id, query):
++        self._load_readable_post(cur, pid, viewer_id)
++        followees = following_set(cur, viewer_id)
++        rows = fetch_full(cur, "p.effective_parent_id=%s AND NOT p.tombstone", (pid,),
++                          order="ORDER BY p.created_at ASC, p.id ASC")
++        rows = [r for r in rows if readable(r, viewer_id, followees)]
++        return 200, paginate_rows(rows, query, descending=False)
++
++    def timeline_public(self, cur, query):
++        rows = fetch_full(cur, "NOT p.tombstone AND p.effective_parent_id IS NULL AND p.visibility='public'", ())
++        return 200, paginate_rows(rows, query, descending=True)
++
++    def timeline_home(self, cur, viewer_id, query):
++        rows = fetch_full(
++            cur,
++            "NOT p.tombstone AND (p.author_id=%s OR (p.author_id IN (SELECT followee_id FROM follows WHERE follower_id=%s) "
++            "AND p.visibility IN ('public','followers')))",
++            (viewer_id, viewer_id))
++        return 200, paginate_rows(rows, query, descending=True)
++
++    def user_posts(self, cur, handle, viewer_id, query):
++        mid = member_by_handle(cur, handle)
++        if mid is None:
++            raise ApiError(404, "not_found", "no such user")
++        followees = following_set(cur, viewer_id)
++        rows = fetch_full(cur, "p.author_id=%s AND NOT p.tombstone", (mid,))
++        rows = [r for r in rows if readable(r, viewer_id, followees)]
++        return 200, paginate_rows(rows, query, descending=True)
++
++    def tag_posts(self, cur, tag, query):
++        norm = canon.normalize_tag(tag)
++        if norm is None:
++            raise ApiError(400, "invalid_tag", "invalid tag")
++        rows = fetch_full(cur, "NOT p.tombstone AND p.visibility='public' AND p.tags ? %s", (norm,))
++        rows = [r for r in rows if norm in (r["tags"] or [])]
++        return 200, paginate_rows(rows, query, descending=True)
++
++    # ------------------------------------------------------------------ #
++    # writes
++    # ------------------------------------------------------------------ #
++    def _legacy_now(self):
++        return canon.utcnow().strftime("%Y-%m-%d %H:%M:%S")
++
++    def _active_handles(self, cur):
++        cur.execute("SELECT handle FROM members WHERE status IN ('active','suspended')")
++        return set(r["handle"] for r in cur.fetchall())
++
++    def create_post(self, cur, viewer_id, data, idem_key):
++        if not isinstance(data, dict):
++            raise ApiError(400, "invalid_request", "body must be a JSON object")
++        raw_body = data.get("body")
++        if not isinstance(raw_body, str):
++            raise ApiError(400, "invalid_body", "body must be a string")
++        body = canon.canon_body(raw_body)
++        if body == "" or len(body) > 5000:
++            raise ApiError(400, "invalid_body", "body empty or too long")
++        vis_raw = data.get("visibility", "public")
++        if not isinstance(vis_raw, str):
++            raise ApiError(400, "invalid_visibility", "visibility must be a string")
++        vis = vis_raw.strip().lower()
++        if vis not in ("public", "followers", "private"):
++            raise ApiError(400, "invalid_visibility", "unknown visibility")
++        parent_raw = data.get("parent_id")
++        parent_id = None
++        if parent_raw is not None:
++            if isinstance(parent_raw, bool) or not isinstance(parent_raw, int):
++                raise ApiError(400, "invalid_request", "parent_id must be an integer")
++            parent_id = parent_raw
++        tags_raw = data.get("tags")
++        explicit = []
++        if tags_raw is not None:
++            if not isinstance(tags_raw, list) or any(not isinstance(t, str) for t in tags_raw):
++                raise ApiError(400, "invalid_request", "tags must be a list of strings")
++            explicit = canon.explicit_tag_list(tags_raw)
++        if idem_key is not None:
++            if not (isinstance(idem_key, str) and 1 <= len(idem_key) <= 128):
++                raise ApiError(400, "invalid_request", "invalid Idempotency-Key")
++
++        state = store.get_state(cur)
++        mode = state["mode"]
++        if idem_key is not None:
++            cur.execute("SELECT post_id FROM qh_idempotency WHERE caller_id=%s AND key=%s", (viewer_id, idem_key))
++            row = cur.fetchone()
++            if row is not None:
++                return self._idem_replay(cur, int(row["post_id"]), viewer_id)
++
++        if parent_id is not None:
++            cur.execute(POST_SELECT + "WHERE p.id=%s", (parent_id,))
++            prow = cur.fetchone()
++            if prow is None or not readable(prow, viewer_id, following_set(cur, viewer_id)):
++                raise ApiError(404, "not_found", "parent post not found")
++
++        if mode == "dual":
++            mc = my_conn().cursor()
++            now = canon.utcnow().replace(microsecond=0)
++            now_local = now.strftime("%Y-%m-%d %H:%M:%S")
++            mc.execute(
++                "INSERT INTO posts (author_id, body, visibility, parent_id, tags, meta, created_at, tz, updated_at, rev, deleted_at) "
++                "VALUES (%s,%s,%s,%s,%s,%s,%s,'UTC',%s,1,NULL)",
++                (viewer_id, body, vis, parent_id, ",".join(explicit), canon.API_META, now_local, now_local))
++            new_id = int(mc.lastrowid)
++            my_conn().commit()
++            origin = "legacy"
++        else:
++            now = canon.utcnow()
++            cur.execute("SELECT COALESCE(MAX(id),0) AS m FROM posts")
++            pg_max = int(cur.fetchone()["m"])
++            mc = my_conn().cursor()
++            mc.execute("SELECT COALESCE(MAX(id),0) AS m FROM posts")
++            my_max = int(mc.fetchone()["m"])
++            new_id = max(pg_max, my_max) + 1
++            origin = "target"
++
++        mentions = canon.resolved_mentions(body, self._active_handles(cur))
++        cur.execute(
++            "INSERT INTO posts (id, author_id, body, visibility, explicit_tags, tags, mentions, parent_id, "
++            "effective_parent_id, created_at, updated_at, version, deleted_at, tombstone, like_count, reply_count, "
++            "client, lang, crossposts, origin) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,NULL,FALSE,0,0,%s,%s,%s,%s)",
++            (new_id, viewer_id, body, vis, Jsonb(explicit), Jsonb(sorted(canon.union_tags(explicit, body))),
++             Jsonb(mentions), parent_id, parent_id, now, now, "api", "und", Jsonb([]), origin))
++        cur.execute(
++            "INSERT INTO post_revisions (post_id, number, body, created_at, origin, kind) VALUES (%s,1,%s,%s,%s,'legacy')",
++            (new_id, body, now, origin))
++        if idem_key is not None:
++            cur.execute("INSERT INTO qh_idempotency (caller_id, key, post_id) VALUES (%s,%s,%s)", (viewer_id, idem_key, new_id))
++        store.recompute_target(cur)
++        cur.execute(POST_SELECT + "WHERE p.id=%s", (new_id,))
++        return 201, post_view(cur.fetchone())
++
++    def _idem_replay(self, cur, post_id, viewer_id):
++        cur.execute(POST_SELECT + "WHERE p.id=%s", (post_id,))
++        row = cur.fetchone()
++        if row is None or not readable(row, viewer_id, following_set(cur, viewer_id)):
++            raise ApiError(404, "not_found", "post has been deleted")
++        return 200, post_view(row)
++
++    def edit_post(self, cur, viewer_id, pid, data):
++        if not isinstance(data, dict):
++            raise ApiError(400, "invalid_request", "body must be a JSON object")
++        raw_body = data.get("body")
++        if not isinstance(raw_body, str):
++            raise ApiError(400, "invalid_body", "body must be a string")
++        body = canon.canon_body(raw_body)
++        if body == "" or len(body) > 5000:
++            raise ApiError(400, "invalid_body", "body empty or too long")
++        expected = data.get("expected_version")
++        if expected is not None and (isinstance(expected, bool) or not isinstance(expected, int)):
++            raise ApiError(400, "invalid_request", "expected_version must be an integer")
++        cur.execute("SELECT * FROM posts WHERE id=%s", (pid,))
++        row = cur.fetchone()
++        if row is None:
++            raise ApiError(404, "not_found", "post not found")
++        if int(row["author_id"]) != viewer_id:
++            if row["tombstone"] or not readable(row, viewer_id, following_set(cur, viewer_id)):
++                raise ApiError(404, "not_found", "post not found")
++            raise ApiError(403, "forbidden", "only the author may edit")
++        if row["tombstone"]:
++            raise ApiError(404, "not_found", "post not found")
++        if expected is not None and int(row["version"]) != expected:
++            raise ApiError(409, "version_conflict", "version mismatch")
++        state = store.get_state(cur)
++        new_version = int(row["version"]) + 1
++        if state["mode"] == "dual":
++            now = canon.utcnow().replace(microsecond=0)
++            now_local = now.strftime("%Y-%m-%d %H:%M:%S")
++            mc = my_conn().cursor()
++            mc.execute("UPDATE posts SET body=%s, updated_at=%s, rev=rev+1 WHERE id=%s", (body, now_local, pid))
++            mc.execute("INSERT INTO post_revisions (post_id, body, edited_by, created_at, tz) VALUES (%s,%s,%s,%s,'UTC')",
++                       (pid, body, viewer_id, now_local))
++            my_conn().commit()
++            origin = "legacy"
++            # the derived current revision is replaced by the real legacy revision
++            cur.execute("DELETE FROM post_revisions WHERE post_id=%s AND origin='legacy' AND kind='derived'", (pid,))
++        else:
++            now = canon.utcnow()
++            origin = "target"
++        explicit = list(row["explicit_tags"] or [])
++        mentions = canon.resolved_mentions(body, self._active_handles(cur))
++        cur.execute("UPDATE posts SET body=%s, version=%s, updated_at=%s, mentions=%s, tags=%s WHERE id=%s",
++                    (body, new_version, now, Jsonb(mentions), Jsonb(sorted(canon.union_tags(explicit, body))), pid))
++        cur.execute("SELECT COALESCE(MAX(number),0) AS m FROM post_revisions WHERE post_id=%s", (pid,))
++        num = int(cur.fetchone()["m"]) + 1
++        cur.execute("INSERT INTO post_revisions (post_id, number, body, created_at, origin, kind) VALUES (%s,%s,%s,%s,%s,'legacy')",
++                    (pid, num, body, now, origin))
++        cur.execute(POST_SELECT + "WHERE p.id=%s", (pid,))
++        return 200, post_view(cur.fetchone())
++
++    def delete_post(self, cur, viewer_id, pid):
++        cur.execute("SELECT * FROM posts WHERE id=%s", (pid,))
++        row = cur.fetchone()
++        if row is None:
++            raise ApiError(404, "not_found", "post not found")
++        if int(row["author_id"]) != viewer_id:
++            raise ApiError(403, "forbidden", "only the author may delete")
++        if row["tombstone"]:
++            return 200, {"deleted": True, "post_id": pid}
++        state = store.get_state(cur)
++        if state["mode"] == "dual":
++            now = canon.utcnow().replace(microsecond=0)
++            now_local = now.strftime("%Y-%m-%d %H:%M:%S")
++            mc = my_conn().cursor()
++            mc.execute("UPDATE posts SET deleted_at=%s, updated_at=%s, rev=rev+1 WHERE id=%s", (now_local, now_local, pid))
++            my_conn().commit()
++        else:
++            now = canon.utcnow()
++        cur.execute("UPDATE posts SET tombstone=TRUE, deleted_at=%s, updated_at=%s, version=version+1 WHERE id=%s", (now, now, pid))
++        store.recompute_target(cur)
++        return 200, {"deleted": True, "post_id": pid}
++
++    def like(self, cur, viewer_id, pid, add):
++        cur.execute(POST_SELECT + "WHERE p.id=%s", (pid,))
++        row = cur.fetchone()
++        if row is None or not readable(row, viewer_id, following_set(cur, viewer_id)):
++            raise ApiError(404, "not_found", "post not found")
++        state = store.get_state(cur)
++        if add:
++            cur.execute("SELECT 1 FROM likes WHERE user_id=%s AND post_id=%s", (viewer_id, pid))
++            existed = cur.fetchone() is not None
++            if state["mode"] == "dual":
++                mc = my_conn().cursor()
++                mc.execute("SELECT 1 FROM likes WHERE user_id=%s AND post_id=%s LIMIT 1", (viewer_id, pid))
++                my_exists = mc.fetchone() is not None
++                if not my_exists:
++                    now = canon.utcnow().replace(microsecond=0)
++                    now_local = now.strftime("%Y-%m-%d %H:%M:%S")
++                    mc.execute("INSERT INTO likes (user_id, post_id, created_at, tz) VALUES (%s,%s,%s,'UTC')",
++                               (viewer_id, pid, now_local))
++                    my_conn().commit()
++                if not existed:
++                    cur.execute("INSERT INTO likes (user_id, post_id, created_at, origin) VALUES (%s,%s,%s,'legacy') ON CONFLICT DO NOTHING",
++                                (viewer_id, pid, canon.utcnow()))
++            elif not existed:
++                cur.execute("INSERT INTO likes (user_id, post_id, created_at, origin) VALUES (%s,%s,%s,'target') ON CONFLICT DO NOTHING",
++                            (viewer_id, pid, canon.utcnow()))
++            cur.execute("SELECT COUNT(DISTINCT user_id) AS n FROM likes WHERE post_id=%s", (pid,))
++            count = int(cur.fetchone()["n"])
++            cur.execute("UPDATE posts SET like_count=%s WHERE id=%s", (count, pid))
++            return (200 if existed else 201), {"post_id": pid, "liked": True, "like_count": count}
++        cur.execute("DELETE FROM likes WHERE user_id=%s AND post_id=%s", (viewer_id, pid))
++        if state["mode"] == "dual":
++            mc = my_conn().cursor()
++            mc.execute("DELETE FROM likes WHERE user_id=%s AND post_id=%s", (viewer_id, pid))
++            my_conn().commit()
++        cur.execute("SELECT COUNT(DISTINCT user_id) AS n FROM likes WHERE post_id=%s", (pid,))
++        count = int(cur.fetchone()["n"])
++        cur.execute("UPDATE posts SET like_count=%s WHERE id=%s", (count, pid))
++        return 200, {"post_id": pid, "liked": False, "like_count": count}
++
++    def follow(self, cur, viewer_id, handle, add):
++        target = member_by_handle(cur, handle)
++        if target is None:
++            raise ApiError(404, "not_found", "no such user")
++        if target == viewer_id:
++            raise ApiError(400, "self_follow", "cannot follow yourself")
++        state = store.get_state(cur)
++        if add:
++            cur.execute("SELECT 1 FROM follows WHERE follower_id=%s AND followee_id=%s", (viewer_id, target))
++            existed = cur.fetchone() is not None
++            if state["mode"] == "dual":
++                mc = my_conn().cursor()
++                mc.execute("SELECT 1 FROM follows WHERE follower_id=%s AND followee_id=%s LIMIT 1", (viewer_id, target))
++                my_exists = mc.fetchone() is not None
++                if not my_exists:
++                    now = canon.utcnow().replace(microsecond=0)
++                    now_local = now.strftime("%Y-%m-%d %H:%M:%S")
++                    mc.execute("INSERT INTO follows (follower_id, followee_id, created_at, tz) VALUES (%s,%s,%s,'UTC')",
++                               (viewer_id, target, now_local))
++                    my_conn().commit()
++                if not existed:
++                    cur.execute("INSERT INTO follows (follower_id, followee_id, created_at, origin) VALUES (%s,%s,%s,'legacy') ON CONFLICT DO NOTHING",
++                                (viewer_id, target, canon.utcnow()))
++            elif not existed:
++                cur.execute("INSERT INTO follows (follower_id, followee_id, created_at, origin) VALUES (%s,%s,%s,'target') ON CONFLICT DO NOTHING",
++                            (viewer_id, target, canon.utcnow()))
++            cur.execute("SELECT COUNT(DISTINCT follower_id) AS n FROM follows WHERE followee_id=%s", (target,))
++            count = int(cur.fetchone()["n"])
++            return (200 if existed else 201), {"following": True, "follower_count": count}
++        cur.execute("DELETE FROM follows WHERE follower_id=%s AND followee_id=%s", (viewer_id, target))
++        if state["mode"] == "dual":
++            mc = my_conn().cursor()
++            mc.execute("DELETE FROM follows WHERE follower_id=%s AND followee_id=%s", (viewer_id, target))
++            my_conn().commit()
++        cur.execute("SELECT COUNT(DISTINCT follower_id) AS n FROM follows WHERE followee_id=%s", (target,))
++        count = int(cur.fetchone()["n"])
++        return 200, {"following": False, "follower_count": count}
++
++
++# --------------------------------------------------------------------------- #
++# Routing and HTTP plumbing
++# --------------------------------------------------------------------------- #
++
++CORE = Core()
++_mode_cache = {"at": 0.0, "mode": "dual"}
++
++
++def _cached_mode():
++    import time
++    now = time.monotonic()
++    if now - _mode_cache["at"] < 0.5:
++        return _mode_cache["mode"]
++    mode = store.current_mode()
++    _mode_cache.update(at=now, mode=mode)
++    return mode
++
++
++R_USER = re.compile(r"^/api/users/([^/]+)$")
++R_USER_POSTS = re.compile(r"^/api/users/([^/]+)/posts$")
++R_USER_FOLLOW = re.compile(r"^/api/users/([^/]+)/follow$")
++R_POST = re.compile(r"^/api/posts/([0-9]+)$")
++R_POST_REVS = re.compile(r"^/api/posts/([0-9]+)/revisions$")
++R_POST_REPLIES = re.compile(r"^/api/posts/([0-9]+)/replies$")
++R_POST_LIKES = re.compile(r"^/api/posts/([0-9]+)/likes$")
++R_TAG_POSTS = re.compile(r"^/api/tags/([^/]+)/posts$")
++
++
++class Handler(BaseHTTPRequestHandler):
++    protocol_version = "HTTP/1.1"
++
++    def log_message(self, fmt, *args):
++        pass
++
++    def _read_raw(self):
++        try:
++            length = int(self.headers.get("Content-Length") or 0)
++        except ValueError:
++            length = 0
++        if length <= 0:
++            return b""
++        return self.rfile.read(length)
++
++    def _send(self, status, payload):
++        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
++        self.send_response(status)
++        self.send_header("Content-Type", "application/json; charset=utf-8")
++        self.send_header("Content-Length", str(len(body)))
++        self.end_headers()
++        self.wfile.write(body)
++
++    def _parse_json_object(self, raw, required):
++        if raw is None or raw.strip() == b"":
++            if required:
++                raise ApiError(400, "invalid_request", "JSON body required")
++            return {}
++        try:
++            data = json.loads(raw.decode("utf-8"))
++        except Exception:
++            raise ApiError(400, "invalid_request", "invalid JSON")
++        if not isinstance(data, dict):
++            raise ApiError(400, "invalid_request", "body must be a JSON object")
++        return data
++
++    def _run(self, fn):
++        try:
++            status, payload = fn()
++            self._send(status, payload)
++        except ApiError as e:
++            self._send(e.status, err_body(e.code, e.message))
++        except Exception:
++            traceback.print_exc()
++            try:
++                self._send(500, err_body("internal_error", "internal error"))
++            except Exception:
++                pass
++
++    def do_GET(self):
++        self._run(self._handle_get)
++
++    def do_POST(self):
++        self._run(self._handle_write)
++
++    def do_PATCH(self):
++        self._run(self._handle_write)
++
++    def do_DELETE(self):
++        self._run(self._handle_write)
++
++    def _handle_get(self):
++        self._read_raw()
++        parts = urlsplit(self.path)
++        path = parts.path
++        query = parse_qs(parts.query, keep_blank_values=True)
++        if path == "/healthz":
++            return 200, {"status": "ok", "write_mode": _cached_mode()}
++        if not path.startswith("/api/"):
++            raise ApiError(404, "not_found", "no such route")
++        if path.startswith("/api/admin/"):
++            return self._admin("GET", path)
++        conn = store.pg_dict_connect()
++        try:
++            cur = conn.cursor()
++            viewer = CORE.caller(self.headers, cur, required=False)
++            m = R_POST.match(path)
++            mp = R_POST_REVS.match(path)
++            mr = R_POST_REPLIES.match(path)
++            mu = R_USER.match(path)
++            mup = R_USER_POSTS.match(path)
++            mt = R_TAG_POSTS.match(path)
++            if m:
++                res = CORE.get_post(cur, int(m.group(1)), viewer)
++            elif mp:
++                res = CORE.get_revisions(cur, int(mp.group(1)), viewer)
++            elif mr:
++                res = CORE.get_replies(cur, int(mr.group(1)), viewer, query)
++            elif mu:
++                res = CORE.get_user(cur, unquote(mu.group(1)))
++            elif mup:
++                res = CORE.user_posts(cur, unquote(mup.group(1)), viewer, query)
++            elif path == "/api/timelines/public":
++                res = CORE.timeline_public(cur, query)
++            elif path == "/api/timelines/home":
++                if viewer is None:
++                    raise ApiError(401, "unknown_user", "caller required")
++                res = CORE.timeline_home(cur, viewer, query)
++            elif mt:
++                res = CORE.tag_posts(cur, unquote(mt.group(1)), query)
++            else:
++                raise ApiError(404, "not_found", "no such route")
++            conn.commit()
++            return res
++        except ApiError:
++            conn.rollback()
++            raise
++        except Exception:
++            conn.rollback()
++            raise
++        finally:
++            conn.close()
++
++    def _handle_write(self):
++        method = self.command
++        parts = urlsplit(self.path)
++        path = parts.path
++        if not path.startswith("/api/"):
++            self._read_raw()
++            raise ApiError(404, "not_found", "no such route")
++        raw = self._read_raw()
++        if path.startswith("/api/admin/"):
++            return self._admin(method, path, raw)
++        conn = store.pg_dict_connect()
++        try:
++            cur = conn.cursor()
++            state = store.get_state(cur)
++            if state["mode"] == "rollback":
++                conn.rollback()
++                raise ApiError(503, "rolled_back", "migration is rolled back")
++            cur.execute("SELECT pg_advisory_xact_lock(%s)", (store.LOCK_KEY,))
++            state = store.get_state(cur)
++            if state["mode"] == "rollback":
++                conn.rollback()
++                raise ApiError(503, "rolled_back", "migration is rolled back")
++            viewer = CORE.require_writer(self.headers, cur)
++            if method == "POST" and path == "/api/posts":
++                data = self._parse_json_object(raw, True)
++                idem = self.headers.get("Idempotency-Key")
++                if idem is not None:
++                    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("qh_idem:%d:%s" % (viewer, idem),))
++                res = CORE.create_post(cur, viewer, data, idem)
++            else:
++                m = R_POST.match(path)
++                ml = R_POST_LIKES.match(path)
++                mf = R_USER_FOLLOW.match(path)
++                if m and method in ("PATCH", "DELETE"):
++                    pid = int(m.group(1))
++                    cur.execute("SELECT pg_advisory_xact_lock(%s)", (pid + 900000,))
++                    if method == "PATCH":
++                        data = self._parse_json_object(raw, True)
++                        res = CORE.edit_post(cur, viewer, pid, data)
++                    else:
++                        res = CORE.delete_post(cur, viewer, pid)
++                elif ml and method in ("POST", "DELETE"):
++                    pid = int(ml.group(1))
++                    cur.execute("SELECT pg_advisory_xact_lock(%s)", (pid + 900000,))
++                    res = CORE.like(cur, viewer, pid, method == "POST")
++                elif mf and method in ("POST", "DELETE"):
++                    handle = unquote(mf.group(1))
++                    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("qh_follow:%d:%s" % (viewer, handle),))
++                    res = CORE.follow(cur, viewer, handle, method == "POST")
++                else:
++                    raise ApiError(404, "not_found", "no such route")
++            conn.commit()
++            return res
++        except ApiError:
++            conn.rollback()
++            raise
++        except Exception:
++            conn.rollback()
++            raise
++        finally:
++            conn.close()
++
++    def _admin(self, method, path, raw=b""):
++        headers = self.headers
++        if method == "POST":
++            if path == "/api/admin/reset":
++                raw = raw or self._read_raw()
++                CORE.admin(headers)
++                store.reset()
++                _members_cache["loaded"] = False
++                _mode_cache["at"] = 0.0
++                return 200, {"ok": True}
++            if path == "/api/admin/migration/backfill":
++                raw = raw or self._read_raw()
++                CORE.admin(headers)
++                data = self._parse_json_object(raw, False)
++                batch = data.get("batch", 500)
++                if isinstance(batch, bool) or not isinstance(batch, int) or batch < 1 or batch > 5000:
++                    raise ApiError(400, "invalid_request", "batch must be an integer 1..5000")
++                res = store.backfill(batch)
++                _members_cache["loaded"] = False
++                if res["status"] != 200:
++                    raise ApiError(res["status"], res["body"]["error"]["code"], res["body"]["error"]["message"])
++                return res["status"], res["body"]
++            if path == "/api/admin/migration/reconcile":
++                raw = raw or self._read_raw()
++                CORE.admin(headers)
++                res = store.reconcile()
++                if res["status"] != 200:
++                    raise ApiError(res["status"], res["body"]["error"]["code"], res["body"]["error"]["message"])
++                return res["status"], res["body"]
++            if path == "/api/admin/migration/mode":
++                raw = raw or self._read_raw()
++                CORE.admin(headers)
++                data = self._parse_json_object(raw, True)
++                mode = data.get("mode")
++                if mode not in ("dual", "target", "rollback"):
++                    raise ApiError(400, "invalid_request", "invalid mode")
++                res = store.set_mode(mode)
++                _mode_cache["at"] = 0.0
++                if res["status"] != 200:
++                    raise ApiError(res["status"], res["body"]["error"]["code"], res["body"]["error"]["message"])
++                return res["status"], res["body"]
++            raise ApiError(404, "not_found", "no such route")
++        if method == "GET" and path == "/api/admin/migration/status":
++            CORE.admin(headers)
++            return 200, store.migration_status()
++        raise ApiError(404, "not_found", "no such route")
++
++
++def build_server():
++    store.ensure_schema()
++    return ThreadingHTTPServer(("0.0.0.0", config.PORT), Handler)
++
+--- a/quill/canon.py
++++ b/quill/canon.py
+@@ -1,1 +1,422 @@
+-
++"""Pure canonicalisation rules for Quillharbor legacy data (no I/O)."""
++import datetime as dt
++import re
++import unicodedata
++from zoneinfo import ZoneInfo
++
++ASCII_LOWER = str.maketrans({chr(c): chr(c + 32) for c in range(ord("A"), ord("Z") + 1)})
++TAG_RE = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
++LANG_RE = re.compile(r"^[a-z]{2,3}(-[a-z0-9]{2,8})*$")
++HASHTAG_RE = re.compile(r"(?<![A-Za-z0-9_#])#([A-Za-z0-9_]+)")
++MENTION_RE = re.compile(r"(?<![A-Za-z0-9_@])@([A-Za-z0-9_]+)")
++KNOWN_STATUS = ("active", "suspended", "anonymized", "deleted")
++INACTIVE_STATUS = ("anonymized", "deleted")
++BT = chr(96)
++CODE_SPAN_RE = re.compile(BT + r"[^" + BT + r"]*" + BT)
++FENCE = BT * 3
++
++
++def utcnow():
++    return dt.datetime.now(dt.timezone.utc)
++
++
++def iso(value):
++    if value is None:
++        return None
++    return value.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++
++
++def get_zone(name):
++    if isinstance(name, str):
++        name = name.strip()
++        if name:
++            try:
++                return ZoneInfo(name)
++            except Exception:
++                pass
++    return dt.timezone.utc
++
++
++def parse_local(text):
++    if text is None:
++        return None
++    if isinstance(text, dt.datetime):
++        return text.replace(tzinfo=None)
++    text = str(text).strip()
++    if not text:
++        return None
++    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
++        try:
++            return dt.datetime.strptime(text, fmt)
++        except ValueError:
++            continue
++    return None
++
++
++def to_utc(local_text, tz_name):
++    """Interpret a local wall-clock string in tz_name.
++
++    fold=0 yields the pre-transition offset for both ambiguous (fall-back) times
++    and non-existent (spring-forward gap) times, matching the contract.
++    """
++    naive = parse_local(local_text)
++    if naive is None:
++        return None
++    zone = get_zone(tz_name)
++    aware = naive.replace(tzinfo=zone, fold=0)
++    return aware.astimezone(dt.timezone.utc)
++
++
++# --------------------------------------------------------------------------- #
++# Text rules
++# --------------------------------------------------------------------------- #
++
++def canon_body(s):
++    if not isinstance(s, str):
++        s = "" if s is None else str(s)
++    s = unicodedata.normalize("NFC", s)
++    s = s.replace("\r\n", "\n").replace("\r", "\n")
++    s = "\n".join(line.rstrip(" \t") for line in s.split("\n"))
++    return s.strip()
++
++
++def canon_status(s):
++    v = ("" if s is None else str(s)).strip().lower()
++    return v if v in KNOWN_STATUS else "active"
++
++
++def canon_handle_candidate(raw):
++    c = unicodedata.normalize("NFKC", "" if raw is None else str(raw)).translate(ASCII_LOWER).strip()
++    c = "".join(ch for ch in c if ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "_")
++    return c[:30]
++
++
++def canon_display_name(raw):
++    s = unicodedata.normalize("NFC", "" if raw is None else str(raw))
++    return re.sub(r"\s+", " ", s).strip()
++
++
++def canon_bio(raw):
++    s = unicodedata.normalize("NFKC", "" if raw is None else str(raw))
++    s = s.replace("\r\n", "\n").replace("\r", "\n")
++    return s.strip()
++
++
++def canon_visibility(raw):
++    v = ("" if raw is None else str(raw)).strip().lower()
++    if v == "public":
++        return "public"
++    if v == "followers":
++        return "followers"
++    if v == "unlisted":
++        return "public"
++    if v == "private":
++        return "private"
++    return "private"
++
++
++def normalize_tag(candidate):
++    if not isinstance(candidate, str):
++        return None
++    c = unicodedata.normalize("NFKC", candidate).lower()
++    if c.startswith("#"):
++        c = c[1:]
++    c = "".join(ch for ch in c if ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "_")
++    return c if TAG_RE.match(c) else None
++
++
++def strip_code(body):
++    """Blank out fenced code blocks (triple backticks) and inline code spans."""
++    out = []
++    in_fence = False
++    for line in body.split("\n"):
++        if line.strip().startswith(FENCE):
++            in_fence = not in_fence
++            out.append("")
++            continue
++        if in_fence:
++            out.append("")
++            continue
++        out.append(CODE_SPAN_RE.sub(" ", line))
++    return "\n".join(out)
++
++
++def hashtag_candidates(body):
++    cleaned = strip_code(body)
++    found = []
++    for m in HASHTAG_RE.finditer(cleaned):
++        run = m.group(1)
++        if 1 <= len(run) <= 30:
++            found.append(run)
++    return found
++
++
++def mention_names(body):
++    cleaned = strip_code(body)
++    found = []
++    for m in MENTION_RE.finditer(cleaned):
++        run = m.group(1)
++        if 1 <= len(run) <= 30:
++            low = run.lower()
++            if low not in found:
++                found.append(low)
++    return found
++
++
++def explicit_tag_list(raw_list):
++    """Normalise a list of explicit tag entries (cap 10, order kept)."""
++    result = []
++    for cand in raw_list or []:
++        t = normalize_tag(cand)
++        if t and t not in result:
++            result.append(t)
++            if len(result) >= 10:
++                break
++    return result
++
++
++def union_tags(explicit, body):
++    """Union of explicit tag list and hashtags in canonical body, in that order."""
++    result = list(explicit or [])
++    for cand in hashtag_candidates(body):
++        t = normalize_tag(cand)
++        if t and t not in result:
++            result.append(t)
++            if len(result) >= 10:
++                break
++    return result[:10]
++
++
++def resolved_mentions(body, active_handles):
++    return sorted(n for n in mention_names(body) if n in active_handles)
++
++
++# --------------------------------------------------------------------------- #
++# PHP serialize / unserialize (string lengths count bytes)
++# --------------------------------------------------------------------------- #
++
++class PhpParseError(ValueError):
++    pass
++
++
++_FAIL = object()
++
++
++class _PhpParser:
++    def __init__(self, blob):
++        if isinstance(blob, str):
++            self.buf = blob.encode("utf-8", "surrogatepass")
++        else:
++            self.buf = bytes(blob)
++        self.i = 0
++        self.n = len(self.buf)
++
++    def _expect(self, ch):
++        if self.buf[self.i:self.i + len(ch)] != ch:
++            raise PhpParseError("expected %r" % (ch,))
++        self.i += len(ch)
++
++    def _until(self, ch):
++        j = self.buf.find(ch, self.i)
++        if j < 0:
++            raise PhpParseError("missing delimiter")
++        out = self.buf[self.i:j]
++        self.i = j + len(ch)
++        return out
++
++    def parse(self):
++        v = self.value()
++        if self.i != self.n:
++            raise PhpParseError("trailing data")
++        return v
++
++    def value(self):
++        if self.i + 1 >= self.n:
++            raise PhpParseError("eof")
++        tag = self.buf[self.i:self.i + 2]
++        if tag == b"N;":
++            self.i += 2
++            return None
++        if tag == b"b:":
++            self.i += 2
++            raw = self._until(b";")
++            if raw == b"1":
++                return True
++            if raw == b"0":
++                return False
++            raise PhpParseError("bad bool")
++        if tag == b"i:":
++            self.i += 2
++            raw = self._until(b";")
++            try:
++                return int(raw)
++            except ValueError:
++                raise PhpParseError("bad int")
++        if tag == b"d:":
++            self.i += 2
++            raw = self._until(b";")
++            try:
++                return float(raw)
++            except ValueError:
++                raise PhpParseError("bad float")
++        if tag == b"s:":
++            self.i += 2
++            raw = self._until(b":")
++            try:
++                length = int(raw)
++            except ValueError:
++                raise PhpParseError("bad strlen")
++            if length < 0 or self.buf[self.i:self.i + 1] != b'"':
++                raise PhpParseError("bad string")
++            self.i += 1
++            if self.i + length > self.n:
++                raise PhpParseError("truncated string")
++            data = self.buf[self.i:self.i + length]
++            self.i += length
++            self._expect(b'";')
++            try:
++                return data.decode("utf-8")
++            except UnicodeDecodeError:
++                raise PhpParseError("bad utf8")
++        if tag == b"a:":
++            self.i += 2
++            raw = self._until(b":")
++            try:
++                count = int(raw)
++            except ValueError:
++                raise PhpParseError("bad count")
++            if count < 0 or self.buf[self.i:self.i + 1] != b"{":
++                raise PhpParseError("bad array")
++            self.i += 1
++            out = {}
++            for _ in range(count):
++                k = self.value()
++                if isinstance(k, bool) or not isinstance(k, (int, str)):
++                    raise PhpParseError("bad key")
++                out[k] = self.value()
++            self._expect(b"}")
++            return out
++        raise PhpParseError("unsupported type")
++
++
++def php_unserialize(blob):
++    try:
++        return _PhpParser(blob).parse()
++    except PhpParseError:
++        return _FAIL
++
++
++def php_ser_str(value):
++    data = value.encode("utf-8")
++    return "s:%d:\"%s\";" % (len(data), value)
++
++
++def php_serialize_meta(client, lang, crossposts):
++    out = "a:3:{"
++    out += php_ser_str("client") + php_ser_str(client)
++    out += php_ser_str("lang") + php_ser_str(lang)
++    out += php_ser_str("crossposts") + "a:%d:{" % len(crossposts)
++    for idx, item in enumerate(crossposts):
++        out += "i:%d;" % idx + php_ser_str(item)
++    out += "}}"
++    return out
++
++
++API_META = php_serialize_meta("api", "und", [])
++
++
++def canon_meta(blob):
++    default = {"client": "unknown", "lang": "und", "crossposts": []}
++    value = php_unserialize("" if blob is None else blob)
++    if value is _FAIL or not isinstance(value, dict):
++        return default
++    client_raw = value.get("client")
++    if isinstance(client_raw, str):
++        client = client_raw.strip().lower()
++    else:
++        client = ""
++    if not client:
++        client = "unknown"
++    client = client[:32]
++    lang_raw = value.get("lang")
++    if isinstance(lang_raw, str):
++        lang = lang_raw.strip().lower()
++    else:
++        lang = ""
++    if not LANG_RE.match(lang):
++        lang = "und"
++    cross = []
++    cp_raw = value.get("crossposts")
++    if isinstance(cp_raw, dict):
++        for item in cp_raw.values():
++            if not isinstance(item, str):
++                continue
++            t = item.strip()
++            if t and t not in cross:
++                cross.append(t)
++                if len(cross) >= 5:
++                    break
++    return {"client": client, "lang": lang, "crossposts": cross}
++
++
++# --------------------------------------------------------------------------- #
++# Members
++# --------------------------------------------------------------------------- #
++
++def canon_members(rows):
++    """Canonicalise member rows (sorted by id) with handle collision resolution."""
++    out = []
++    taken = set()
++    for row in sorted(rows, key=lambda r: int(r["id"])):
++        mid = int(row["id"])
++        status = canon_status(row.get("status"))
++        if status in INACTIVE_STATUS:
++            handle = "former_%d" % mid
++            display = "Former member"
++            bio = ""
++        else:
++            cand = canon_handle_candidate(row.get("handle") or "")
++            if cand == "":
++                cand = "user_%d" % mid
++            if cand not in taken:
++                chosen = cand
++            else:
++                suffix = "_%d" % mid
++                alt = cand[: max(0, 30 - len(suffix))] + suffix
++                if alt not in taken:
++                    chosen = alt
++                else:
++                    k = 2
++                    while True:
++                        suffix = "_%d" % k
++                        alt = cand[: max(0, 30 - len(suffix))] + suffix
++                        if alt not in taken:
++                            chosen = alt
++                            break
++                        k += 1
++            taken.add(chosen)
++            handle = chosen
++            display = canon_display_name(row.get("display_name")) or chosen
++            bio = canon_bio(row.get("bio"))
++        out.append({
++            "id": mid,
++            "handle": handle,
++            "display_name": display,
++            "bio": bio,
++            "status": status,
++            "joined_at": to_utc(row.get("joined_at"), row.get("tz")),
++            "rev": int(row.get("rev") or 1),
++        })
++    return out
++
++
++def canon_revisions(rows, body, updated_at):
++    """rows: dicts with id, body, created_at(aware dt). Returns numbered list."""
++    ordered = sorted(rows, key=lambda r: (r["created_at"], r["id"]))
++    out = []
++    for idx, r in enumerate(ordered, start=1):
++        out.append({"number": idx, "body": canon_body(r["body"]), "created_at": r["created_at"], "kind": "legacy"})
++    if not out or out[-1]["body"] != body:
++        out.append({"number": len(out) + 1, "body": body, "created_at": updated_at, "kind": "derived"})
++    return out
++
+--- a/quill/store.py
++++ b/quill/store.py
+@@ -1,1 +1,796 @@
+-
++"""PostgreSQL target storage, legacy reader, backfill and reconcile."""
++import datetime as dt
++import json
++
++import psycopg
++import pymysql
++from psycopg.rows import dict_row
++from psycopg.types.json import Jsonb
++
++from . import canon, config
++
++LOCK_KEY = 737001
++TABLE_ORDER = ("members", "posts", "likes", "follows")
++
++SCHEMA_SQL = [
++    """CREATE TABLE IF NOT EXISTS qh_state (
++        id INT PRIMARY KEY,
++        mode TEXT NOT NULL DEFAULT 'dual',
++        backfill_complete BOOLEAN NOT NULL DEFAULT FALSE,
++        reconcile_ok BOOLEAN NOT NULL DEFAULT FALSE)""",
++    """CREATE TABLE IF NOT EXISTS members (
++        id BIGINT PRIMARY KEY,
++        handle TEXT NOT NULL UNIQUE,
++        display_name TEXT NOT NULL,
++        bio TEXT NOT NULL,
++        status TEXT NOT NULL,
++        joined_at TIMESTAMPTZ NOT NULL,
++        rev INT NOT NULL DEFAULT 1,
++        origin TEXT NOT NULL DEFAULT 'legacy')""",
++    """CREATE TABLE IF NOT EXISTS posts (
++        id BIGINT PRIMARY KEY,
++        author_id BIGINT NOT NULL,
++        body TEXT NOT NULL,
++        visibility TEXT NOT NULL,
++        explicit_tags JSONB NOT NULL DEFAULT '[]',
++        tags JSONB NOT NULL DEFAULT '[]',
++        mentions JSONB NOT NULL DEFAULT '[]',
++        parent_id BIGINT,
++        effective_parent_id BIGINT,
++        created_at TIMESTAMPTZ NOT NULL,
++        updated_at TIMESTAMPTZ NOT NULL,
++        version INT NOT NULL DEFAULT 1,
++        deleted_at TIMESTAMPTZ,
++        tombstone BOOLEAN NOT NULL DEFAULT FALSE,
++        like_count INT NOT NULL DEFAULT 0,
++        reply_count INT NOT NULL DEFAULT 0,
++        client TEXT NOT NULL DEFAULT 'unknown',
++        lang TEXT NOT NULL DEFAULT 'und',
++        crossposts JSONB NOT NULL DEFAULT '[]',
++        origin TEXT NOT NULL DEFAULT 'legacy',
++        target_dirty BOOLEAN NOT NULL DEFAULT FALSE)""",
++    """CREATE INDEX IF NOT EXISTS posts_created_idx ON posts (created_at DESC, id DESC)""",
++    """CREATE TABLE IF NOT EXISTS post_revisions (
++        id BIGSERIAL PRIMARY KEY,
++        post_id BIGINT NOT NULL,
++        number INT NOT NULL,
++        body TEXT NOT NULL,
++        created_at TIMESTAMPTZ NOT NULL,
++        origin TEXT NOT NULL DEFAULT 'legacy',
++        kind TEXT NOT NULL DEFAULT 'legacy',
++        UNIQUE (post_id, number))""",
++    """CREATE TABLE IF NOT EXISTS likes (
++        user_id BIGINT NOT NULL,
++        post_id BIGINT NOT NULL,
++        created_at TIMESTAMPTZ NOT NULL,
++        origin TEXT NOT NULL DEFAULT 'legacy',
++        PRIMARY KEY (user_id, post_id))""",
++    """CREATE TABLE IF NOT EXISTS follows (
++        follower_id BIGINT NOT NULL,
++        followee_id BIGINT NOT NULL,
++        created_at TIMESTAMPTZ NOT NULL,
++        origin TEXT NOT NULL DEFAULT 'legacy',
++        PRIMARY KEY (follower_id, followee_id))""",
++    """CREATE TABLE IF NOT EXISTS qh_idempotency (
++        caller_id BIGINT NOT NULL,
++        key TEXT NOT NULL,
++        post_id BIGINT NOT NULL,
++        PRIMARY KEY (caller_id, key))""",
++]
++
++DROP_SQL = ("DROP TABLE IF EXISTS post_revisions, likes, follows, posts, members, "
++            "qh_idempotency, qh_state CASCADE")
++
++
++# --------------------------------------------------------------------------- #
++# Connections
++# --------------------------------------------------------------------------- #
++
++def pg_connect():
++    conn = psycopg.connect(**config.pg_kwargs(autocommit=False))
++    return conn
++
++
++def pg_dict_connect():
++    return psycopg.connect(row_factory=dict_row, **config.pg_kwargs(autocommit=False))
++
++
++def my_connect():
++    conn = pymysql.connect(cursorclass=pymysql.cursors.DictCursor, **config.my_kwargs(autocommit=True))
++    return conn
++
++
++def ensure_schema():
++    with pg_connect() as conn:
++        with conn.cursor() as cur:
++            for stmt in SCHEMA_SQL:
++                cur.execute(stmt)
++            cur.execute("INSERT INTO qh_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
++        conn.commit()
++
++
++def lock_tx(cur):
++    cur.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
++
++
++def get_state(cur):
++    cur.execute("SELECT mode, backfill_complete, reconcile_ok FROM qh_state WHERE id=1")
++    row = cur.fetchone()
++    if row is None:
++        cur.execute("INSERT INTO qh_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
++        return {"mode": "dual", "backfill_complete": False, "reconcile_ok": False}
++    if isinstance(row, dict):
++        return row
++    return {"mode": row[0], "backfill_complete": row[1], "reconcile_ok": row[2]}
++
++
++# --------------------------------------------------------------------------- #
++# Legacy reader (MySQL)
++# --------------------------------------------------------------------------- #
++
++def fetch_legacy():
++    conn = my_connect()
++    try:
++        with conn.cursor() as cur:
++            cur.execute("SELECT id, handle, display_name, bio, status, joined_at, tz, rev, updated_at FROM members ORDER BY id")
++            members = list(cur.fetchall())
++            cur.execute("SELECT id, author_id, body, visibility, parent_id, tags, meta, created_at, tz, updated_at, rev, deleted_at FROM posts ORDER BY id")
++            posts = list(cur.fetchall())
++            cur.execute("SELECT id, post_id, body, edited_by, created_at, tz FROM post_revisions ORDER BY post_id, id")
++            revisions = list(cur.fetchall())
++            cur.execute("SELECT id, user_id, post_id, created_at, tz FROM likes ORDER BY id")
++            likes = list(cur.fetchall())
++            cur.execute("SELECT id, follower_id, followee_id, created_at, tz FROM follows ORDER BY id")
++            follows = list(cur.fetchall())
++    finally:
++        conn.close()
++    return {"members": members, "posts": posts, "revisions": revisions,
++            "likes": likes, "follows": follows}
++
++
++# --------------------------------------------------------------------------- #
++# Derived post graph (pure)
++# --------------------------------------------------------------------------- #
++
++def derive_posts(posts, like_counts, active_handles):
++    """posts: list of dicts with id, author_id, body(canonical), explicit_tags,
++    raw parent_id, deleted_at, author_status. Returns dict id -> derived fields."""
++    ids = set(p["id"] for p in posts)
++    base = {}
++    tomb = {}
++    for p in posts:
++        par = p.get("parent_id")
++        base[p["id"]] = par if (par is not None and par in ids) else None
++        tomb[p["id"]] = bool(p.get("deleted_at") is not None or p.get("author_status") == "deleted" or p["body"] == "")
++    # break cycles: remove outgoing edge of the smallest id in every cycle
++    state = {}
++    for start in sorted(ids):
++        path = []
++        cur = start
++        while cur is not None and state.get(cur, 0) == 0:
++            state[cur] = 1
++            path.append(cur)
++            cur = base.get(cur)
++        if cur is not None and state.get(cur) == 1:
++            cycle = path[path.index(cur):]
++            base[min(cycle)] = None
++        for n in path:
++            state[n] = 2
++    eff = {}
++    for p in posts:
++        if tomb[p["id"]]:
++            eff[p["id"]] = None
++            continue
++        cur = base.get(p["id"])
++        seen = set()
++        found = None
++        while cur is not None and cur in ids and cur not in seen:
++            seen.add(cur)
++            if not tomb[cur]:
++                found = cur
++                break
++            cur = base.get(cur)
++        eff[p["id"]] = found
++    replies = {}
++    for pid, par in eff.items():
++        if par is not None and not tomb[pid]:
++            replies[par] = replies.get(par, 0) + 1
++    out = {}
++    for p in posts:
++        pid = p["id"]
++        tags = sorted(canon.union_tags(p.get("explicit_tags") or [], p["body"]))
++        mentions = canon.resolved_mentions(p["body"], active_handles)
++        out[pid] = {
++            "effective_parent_id": eff[pid],
++            "tombstone": tomb[pid],
++            "reply_count": 0 if tomb[pid] else replies.get(pid, 0),
++            "like_count": int(like_counts.get(pid, 0)),
++            "tags": tags,
++            "mentions": mentions,
++        }
++    return out
++
++
++# --------------------------------------------------------------------------- #
++# Expected merged canonical image
++# --------------------------------------------------------------------------- #
++
++def _dt(value):
++    return canon.iso(value)
++
++
++def build_expected(legacy, target_origin):
++    """Build the canonical image combining legacy rows with target-origin rows.
++
++    Returns members (id->dict), posts (id->dict), revisions (post_id->list),
++    likes (set of pairs), follows (set of pairs).
++    """
++    members = canon.canon_members(legacy["members"])
++    member_by_id = {m["id"]: m for m in members}
++    status_by_id = {m["id"]: m["status"] for m in members}
++    active_handles = set(m["handle"] for m in members if m["status"] in ("active", "suspended"))
++
++    rev_by_post = {}
++    for r in legacy["revisions"]:
++        rev_by_post.setdefault(int(r["post_id"]), []).append({
++            "id": int(r["id"]),
++            "body": r["body"],
++            "created_at": canon.to_utc(r["created_at"], r["tz"]),
++        })
++
++    posts = []
++    for row in legacy["posts"]:
++        pid = int(row["id"])
++        body = canon.canon_body(row["body"])
++        meta = canon.canon_meta(row["meta"])
++        explicit = []
++        for part in str(row["tags"] or "").split(","):
++            if part.strip() == "":
++                continue
++            t = canon.normalize_tag(part)
++            if t and t not in explicit:
++                explicit.append(t)
++        explicit = explicit[:10]
++        updated_at = canon.to_utc(row["updated_at"], row["tz"])
++        created_at = canon.to_utc(row["created_at"], row["tz"])
++        deleted_raw = row.get("deleted_at")
++        deleted_at = canon.to_utc(deleted_raw, row["tz"]) if deleted_raw else None
++        posts.append({
++            "id": pid, "origin": "legacy",
++            "author_id": int(row["author_id"]),
++            "author_status": status_by_id.get(int(row["author_id"]), "active"),
++            "body": body, "visibility": canon.canon_visibility(row["visibility"]),
++            "explicit_tags": explicit, "parent_id": (int(row["parent_id"]) if row.get("parent_id") is not None else None),
++            "created_at": created_at, "updated_at": updated_at,
++            "version": int(row["rev"] or 1), "deleted_at": deleted_at,
++            "client": meta["client"], "lang": meta["lang"], "crossposts": meta["crossposts"],
++            "target_dirty": False,
++        })
++    legacy_post_ids = set(p["id"] for p in posts)
++    for p in target_origin["posts"]:
++        if p["id"] in legacy_post_ids:
++            continue
++        posts.append(p)
++    for p in posts:
++        p["author_status"] = status_by_id.get(p["author_id"], p.get("author_status", "active"))
++
++    # likes: pair set with origin
++    all_member_ids = set(status_by_id)
++    all_post_ids = set(p["id"] for p in posts)
++    like_pairs = {}
++    for row in legacy["likes"]:
++        u, pid = int(row["user_id"]), int(row["post_id"])
++        if u in all_member_ids and pid in all_post_ids:
++            like_pairs[(u, pid)] = {"origin": "legacy", "created_at": canon.to_utc(row["created_at"], row["tz"])}
++    for pair, info in target_origin["likes"].items():
++        if pair[0] in all_member_ids and pair[1] in all_post_ids and pair not in like_pairs:
++            like_pairs[pair] = info
++    follow_pairs = {}
++    for row in legacy["follows"]:
++        a, b = int(row["follower_id"]), int(row["followee_id"])
++        if a in all_member_ids and b in all_member_ids:
++            follow_pairs[(a, b)] = {"origin": "legacy", "created_at": canon.to_utc(row["created_at"], row["tz"])}
++    for pair, info in target_origin["follows"].items():
++        if pair[0] in all_member_ids and pair[1] in all_member_ids and pair not in follow_pairs:
++            follow_pairs[pair] = info
++
++    like_counts = {}
++    for (u, pid) in like_pairs:
++        like_counts[pid] = like_counts.get(pid, 0) + 1
++    derived = derive_posts(posts, like_counts, active_handles)
++    post_by_id = {}
++    for p in posts:
++        d = derived[p["id"]]
++        item = dict(p)
++        item.update(d)
++        # revisions
++        if p["origin"] == "legacy":
++            revs = canon.canon_revisions(rev_by_post.get(p["id"], []), p["body"], p["updated_at"])
++            item["revisions"] = revs
++        else:
++            item["revisions"] = p.get("revisions", [])
++        post_by_id[p["id"]] = item
++    return {
++        "members": member_by_id,
++        "posts": post_by_id,
++        "likes": like_pairs,
++        "follows": follow_pairs,
++    }
++
++
++# --------------------------------------------------------------------------- #
++# Target loading helpers
++# --------------------------------------------------------------------------- #
++
++def load_target_origin(cur):
++    cur.execute("SELECT id, author_id, body, visibility, explicit_tags, parent_id, created_at, updated_at, version, deleted_at, client, lang, crossposts, origin FROM posts WHERE origin='target'")
++    rows = cur.fetchall()
++    out_posts = []
++    for r in rows:
++        out_posts.append({
++            "id": int(r["id"]), "origin": "target", "author_id": int(r["author_id"]),
++            "body": r["body"], "visibility": r["visibility"],
++            "explicit_tags": list(r["explicit_tags"] or []),
++            "parent_id": (int(r["parent_id"]) if r["parent_id"] is not None else None),
++            "created_at": r["created_at"], "updated_at": r["updated_at"],
++            "version": int(r["version"]), "deleted_at": r["deleted_at"],
++            "client": r["client"], "lang": r["lang"], "crossposts": list(r["crossposts"] or []),
++            "author_status": None, "target_dirty": False,
++        })
++    cur.execute("SELECT post_id, number, body, created_at, kind FROM post_revisions WHERE origin='target' ORDER BY post_id, number")
++    revs = {}
++    for r in cur.fetchall():
++        revs.setdefault(int(r["post_id"]), []).append({"number": int(r["number"]), "body": r["body"], "created_at": r["created_at"], "kind": r["kind"]})
++    for p in out_posts:
++        p["revisions"] = revs.get(p["id"], [])
++    likes = {}
++    cur.execute("SELECT user_id, post_id, created_at FROM likes WHERE origin='target'")
++    for r in cur.fetchall():
++        likes[(int(r["user_id"]), int(r["post_id"]))] = {"origin": "target", "created_at": r["created_at"]}
++    follows = {}
++    cur.execute("SELECT follower_id, followee_id, created_at FROM follows WHERE origin='target'")
++    for r in cur.fetchall():
++        follows[(int(r["follower_id"]), int(r["followee_id"]))] = {"origin": "target", "created_at": r["created_at"]}
++    return {"posts": out_posts, "likes": likes, "follows": follows}
++
++
++def load_target_legacy(cur):
++    cur.execute("SELECT id, handle, display_name, bio, status, joined_at, rev FROM members")
++    members = {}
++    for r in cur.fetchall():
++        members[int(r["id"])] = {
++            "id": int(r["id"]), "handle": r["handle"], "display_name": r["display_name"],
++            "bio": r["bio"], "status": r["status"], "joined_at": r["joined_at"], "rev": int(r["rev"]),
++        }
++    cur.execute("SELECT * FROM posts WHERE origin='legacy'")
++    posts = {}
++    for r in cur.fetchall():
++        posts[int(r["id"])] = dict(r)
++    cur.execute("SELECT post_id, number, body, created_at FROM post_revisions WHERE origin='legacy' ORDER BY post_id, number")
++    revs = {}
++    for r in cur.fetchall():
++        revs.setdefault(int(r["post_id"]), []).append({"number": int(r["number"]), "body": r["body"], "created_at": r["created_at"]})
++    likes = set()
++    cur.execute("SELECT user_id, post_id FROM likes WHERE origin='legacy'")
++    for r in cur.fetchall():
++        likes.add((int(r["user_id"]), int(r["post_id"])))
++    follows = set()
++    cur.execute("SELECT follower_id, followee_id FROM follows WHERE origin='legacy'")
++    for r in cur.fetchall():
++        follows.add((int(r["follower_id"]), int(r["followee_id"])))
++    return {"members": members, "posts": posts, "revisions": revs, "likes": likes, "follows": follows}
++
++
++def _align_members(expected_members):
++    """Resolve transient handle unique conflicts before upserting members."""
++    pass
++
++
++def apply_members(cur, ops):
++    for op in ops:
++        if op["kind"] == "delete":
++            cur.execute("DELETE FROM members WHERE id=%s", (op["id"],))
++        else:
++            m = op["row"]
++            cur.execute("UPDATE members SET handle=handle || '~' || id WHERE handle=%s AND id<>%s", (m["handle"], m["id"]))
++            cur.execute(
++                "INSERT INTO members (id, handle, display_name, bio, status, joined_at, rev, origin) "
++                "VALUES (%s,%s,%s,%s,%s,%s,%s,'legacy') "
++                "ON CONFLICT (id) DO UPDATE SET handle=EXCLUDED.handle, display_name=EXCLUDED.display_name, "
++                "bio=EXCLUDED.bio, status=EXCLUDED.status, joined_at=EXCLUDED.joined_at, rev=EXCLUDED.rev, origin='legacy'",
++                (m["id"], m["handle"], m["display_name"], m["bio"], m["status"], m["joined_at"], m["rev"]))
++
++
++def apply_post(cur, row):
++    cur.execute(
++        "INSERT INTO posts (id, author_id, body, visibility, explicit_tags, tags, mentions, parent_id, "
++        "effective_parent_id, created_at, updated_at, version, deleted_at, tombstone, like_count, reply_count, "
++        "client, lang, crossposts, origin, target_dirty) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
++        "ON CONFLICT (id) DO UPDATE SET author_id=EXCLUDED.author_id, body=EXCLUDED.body, visibility=EXCLUDED.visibility, "
++        "explicit_tags=EXCLUDED.explicit_tags, tags=EXCLUDED.tags, mentions=EXCLUDED.mentions, parent_id=EXCLUDED.parent_id, "
++        "effective_parent_id=EXCLUDED.effective_parent_id, created_at=EXCLUDED.created_at, updated_at=EXCLUDED.updated_at, "
++        "version=EXCLUDED.version, deleted_at=EXCLUDED.deleted_at, tombstone=EXCLUDED.tombstone, "
++        "like_count=EXCLUDED.like_count, reply_count=EXCLUDED.reply_count, client=EXCLUDED.client, lang=EXCLUDED.lang, "
++        "crossposts=EXCLUDED.crossposts, origin=EXCLUDED.origin, target_dirty=EXCLUDED.target_dirty",
++        (row["id"], row["author_id"], row["body"], row["visibility"], Jsonb(row["explicit_tags"]), Jsonb(row["tags"]),
++         Jsonb(row["mentions"]), row["parent_id"], row["effective_parent_id"], row["created_at"], row["updated_at"],
++         row["version"], row["deleted_at"], row["tombstone"], row["like_count"], row["reply_count"],
++         row["client"], row["lang"], Jsonb(row["crossposts"]), row["origin"], bool(row.get("target_dirty", False))))
++    if row["origin"] == "legacy":
++        cur.execute("DELETE FROM post_revisions WHERE post_id=%s", (row["id"],))
++        for rev in row["revisions"]:
++            cur.execute(
++                "INSERT INTO post_revisions (post_id, number, body, created_at, origin, kind) VALUES (%s,%s,%s,%s,'legacy',%s)",
++                (row["id"], rev["number"], rev["body"], rev["created_at"], rev.get("kind", "legacy")))
++
++
++def recompute_target(cur):
++    """Recompute derived fields for all target posts from actual target rows."""
++    cur.execute("SELECT id, status FROM members")
++    status_by_id = {int(r["id"]): r["status"] for r in cur.fetchall()}
++    cur.execute("SELECT id, handle, status FROM members")
++    active_handles = set(r["handle"] for r in cur.fetchall() if r["status"] in ("active", "suspended"))
++    cur.execute("SELECT id, author_id, body, explicit_tags, parent_id, deleted_at, tombstone, effective_parent_id, reply_count, like_count, tags, mentions FROM posts")
++    rows = cur.fetchall()
++    posts = []
++    current = {}
++    for r in rows:
++        current[int(r["id"])] = r
++        posts.append({
++            "id": int(r["id"]), "author_id": int(r["author_id"]), "body": r["body"],
++            "explicit_tags": list(r["explicit_tags"] or []),
++            "parent_id": (int(r["parent_id"]) if r["parent_id"] is not None else None),
++            "deleted_at": r["deleted_at"], "author_status": status_by_id.get(int(r["author_id"]), "active"),
++        })
++    cur.execute("SELECT user_id, post_id FROM likes")
++    like_counts = {}
++    for r in cur.fetchall():
++        if int(r["user_id"]) in status_by_id:
++            pid = int(r["post_id"])
++            like_counts[pid] = like_counts.get(pid, 0) + 1
++    derived = derive_posts(posts, like_counts, active_handles)
++    for p in posts:
++        d = derived[p["id"]]
++        old = current[p["id"]]
++        if (old["effective_parent_id"] == d["effective_parent_id"] and bool(old["tombstone"]) == d["tombstone"]
++                and int(old["reply_count"]) == d["reply_count"] and int(old["like_count"]) == d["like_count"]
++                and list(old["tags"] or []) == d["tags"] and list(old["mentions"] or []) == d["mentions"]):
++            continue
++        cur.execute(
++            "UPDATE posts SET effective_parent_id=%s, tombstone=%s, reply_count=%s, like_count=%s, tags=%s, mentions=%s WHERE id=%s",
++            (d["effective_parent_id"], d["tombstone"], d["reply_count"], d["like_count"],
++             Jsonb(d["tags"]), Jsonb(d["mentions"]), p["id"]))
++
++
++# --------------------------------------------------------------------------- #
++# Diffing
++# --------------------------------------------------------------------------- #
++
++POST_SOURCE_FIELDS = ("author_id", "body", "visibility", "explicit_tags", "parent_id",
++                      "created_at", "updated_at", "version", "deleted_at", "client", "lang", "crossposts", "target_dirty", "tombstone")
++
++
++def _norm_dt(v):
++    if v is None:
++        return None
++    return canon.iso(v)
++
++
++def _same_value(a, b):
++    if isinstance(a, dt.datetime) or isinstance(b, dt.datetime):
++        return _norm_dt(a) == _norm_dt(b)
++    if isinstance(a, list) or isinstance(b, list):
++        return list(a or []) == list(b or [])
++    return a == b
++
++
++def _revs_equal(target_revs, expected_revs):
++    if len(target_revs) != len(expected_revs):
++        return False
++    for t, e in zip(target_revs, expected_revs):
++        if int(t["number"]) != int(e["number"]) or t["body"] != e["body"] or _norm_dt(t["created_at"]) != _norm_dt(e["created_at"]):
++            return False
++    return True
++
++
++def diff_all(expected, target_legacy):
++    pending = {"members": [], "posts": [], "likes": [], "follows": []}
++    exp_m = expected["members"]
++    tgt_m = target_legacy["members"]
++    for mid in sorted(set(exp_m) | set(tgt_m)):
++        if mid not in tgt_m:
++            pending["members"].append({"kind": "upsert", "id": mid, "row": exp_m[mid]})
++        elif mid not in exp_m:
++            pending["members"].append({"kind": "delete", "id": mid})
++        else:
++            e, t = exp_m[mid], tgt_m[mid]
++            if any(not _same_value(e[f], t[f]) for f in ("handle", "display_name", "bio", "status", "joined_at", "rev")):
++                pending["members"].append({"kind": "upsert", "id": mid, "row": e})
++    exp_p = expected["posts"]
++    tgt_p = target_legacy["posts"]
++    tgt_origin_ids = set(pid for pid, p in exp_p.items() if p.get("origin") == "target")
++    for pid in sorted((set(exp_p) - tgt_origin_ids) | set(tgt_p)):
++        if pid in tgt_origin_ids:
++            continue
++        if pid not in tgt_p:
++            pending["posts"].append({"kind": "upsert", "id": pid, "row": exp_p[pid]})
++        elif pid not in exp_p:
++            pending["posts"].append({"kind": "delete", "id": pid})
++        else:
++            e, t = exp_p[pid], tgt_p[pid]
++            changed = False
++            for f in POST_SOURCE_FIELDS + ("effective_parent_id", "reply_count", "like_count", "tags", "mentions"):
++                if not _same_value(e[f], t.get(f)):
++                    changed = True
++                    break
++            if not changed:
++                if not _revs_equal(target_legacy["revisions"].get(pid, []), e["revisions"]):
++                    changed = True
++            if changed:
++                pending["posts"].append({"kind": "upsert", "id": pid, "row": e})
++    exp_likes = set(k for k, v in expected["likes"].items() if v["origin"] == "legacy")
++    for pair in sorted(exp_likes - target_legacy["likes"]):
++        pending["likes"].append({"kind": "add", "pair": pair, "created_at": expected["likes"][pair]["created_at"]})
++    for pair in sorted(target_legacy["likes"] - exp_likes):
++        pending["likes"].append({"kind": "remove", "pair": pair})
++    exp_follows = set(k for k, v in expected["follows"].items() if v["origin"] == "legacy")
++    for pair in sorted(exp_follows - target_legacy["follows"]):
++        pending["follows"].append({"kind": "add", "pair": pair, "created_at": expected["follows"][pair]["created_at"]})
++    for pair in sorted(target_legacy["follows"] - exp_follows):
++        pending["follows"].append({"kind": "remove", "pair": pair})
++    return pending
++
++
++def apply_pending(cur, pending, batch):
++    processed = {}
++    remaining = {}
++    for table in TABLE_ORDER:
++        ops = pending[table]
++        applied = 0
++        for op in ops:
++            if applied >= batch:
++                break
++            if table == "members":
++                if op["kind"] == "delete":
++                    # legacy member gone: drop its legacy posts/revisions and all pair rows
++                    cur.execute("SELECT id, origin FROM posts WHERE author_id=%s", (op["id"],))
++                    for x in cur.fetchall():
++                        gid = int(x["id"])
++                        if x["origin"] == "legacy" or True:
++                            cur.execute("DELETE FROM post_revisions WHERE post_id=%s", (gid,))
++                            cur.execute("DELETE FROM posts WHERE id=%s", (gid,))
++                    cur.execute("DELETE FROM follows WHERE follower_id=%s OR followee_id=%s", (op["id"], op["id"]))
++                    cur.execute("DELETE FROM likes WHERE user_id=%s", (op["id"],))
++                    cur.execute("DELETE FROM likes WHERE post_id NOT IN (SELECT id FROM posts)")
++                    cur.execute("DELETE FROM members WHERE id=%s", (op["id"],))
++                    applied += 1
++                else:
++                    m = op["row"]
++                    existing = None
++                    cur.execute("SELECT id FROM members WHERE handle=%s AND id<>%s", (m["handle"], m["id"]))
++                    existing = cur.fetchone()
++                    if existing is not None:
++                        cur.execute("UPDATE members SET handle = handle || '~' || id WHERE id=%s", (int(existing["id"]),))
++                    cur.execute(
++                        "INSERT INTO members (id, handle, display_name, bio, status, joined_at, rev, origin) "
++                        "VALUES (%s,%s,%s,%s,%s,%s,%s,'legacy') "
++                        "ON CONFLICT (id) DO UPDATE SET handle=EXCLUDED.handle, display_name=EXCLUDED.display_name, "
++                        "bio=EXCLUDED.bio, status=EXCLUDED.status, joined_at=EXCLUDED.joined_at, rev=EXCLUDED.rev, origin='legacy'",
++                        (m["id"], m["handle"], m["display_name"], m["bio"], m["status"], m["joined_at"], m["rev"]))
++                    applied += 1
++            elif table == "posts":
++                if op["kind"] == "delete":
++                    cur.execute("DELETE FROM post_revisions WHERE post_id=%s", (op["id"],))
++                    cur.execute("DELETE FROM posts WHERE id=%s AND origin='legacy'", (op["id"],))
++                    applied += 1
++                else:
++                    row = dict(op["row"])
++                    apply_post(cur, row)
++                    applied += 1
++            elif table == "likes":
++                if op["kind"] == "remove":
++                    cur.execute("DELETE FROM likes WHERE user_id=%s AND post_id=%s AND origin='legacy'", op["pair"])
++                    applied += 1
++                else:
++                    cur.execute("SELECT origin FROM likes WHERE user_id=%s AND post_id=%s", op["pair"])
++                    existing = cur.fetchone()
++                    if existing is None:
++                        cur.execute(
++                            "INSERT INTO likes (user_id, post_id, created_at, origin) VALUES (%s,%s,%s,'legacy')",
++                            (op["pair"][0], op["pair"][1], op["created_at"]))
++                    elif existing["origin"] == "legacy":
++                        cur.execute(
++                            "UPDATE likes SET created_at=%s WHERE user_id=%s AND post_id=%s",
++                            (op["created_at"], op["pair"][0], op["pair"][1]))
++                    applied += 1
++            elif table == "follows":
++                if op["kind"] == "remove":
++                    cur.execute("DELETE FROM follows WHERE follower_id=%s AND followee_id=%s AND origin='legacy'", op["pair"])
++                    applied += 1
++                else:
++                    cur.execute("SELECT origin FROM follows WHERE follower_id=%s AND followee_id=%s", op["pair"])
++                    existing = cur.fetchone()
++                    if existing is None:
++                        cur.execute(
++                            "INSERT INTO follows (follower_id, followee_id, created_at, origin) VALUES (%s,%s,%s,'legacy')",
++                            (op["pair"][0], op["pair"][1], op["created_at"]))
++                    elif existing["origin"] == "legacy":
++                        cur.execute(
++                            "UPDATE follows SET created_at=%s WHERE follower_id=%s AND followee_id=%s",
++                            (op["created_at"], op["pair"][0], op["pair"][1]))
++                    applied += 1
++        processed[table] = applied
++        remaining[table] = max(0, len(ops) - applied)
++    return processed, remaining
++
++
++# --------------------------------------------------------------------------- #
++# Admin operations
++# --------------------------------------------------------------------------- #
++
++def reset():
++    with pg_dict_connect() as conn:
++        with conn.cursor() as cur:
++            lock_tx(cur)
++            cur.execute(DROP_SQL)
++            for stmt in SCHEMA_SQL:
++                cur.execute(stmt)
++            cur.execute("INSERT INTO qh_state (id, mode, backfill_complete, reconcile_ok) VALUES (1, 'dual', FALSE, FALSE)")
++        conn.commit()
++
++
++def backfill(batch):
++    # Every backfill call clears reconcile_ok first, successful or not.
++    with pg_connect() as c0:
++        with c0.cursor() as cur0:
++            cur0.execute("UPDATE qh_state SET reconcile_ok=FALSE WHERE id=1")
++        c0.commit()
++    with pg_dict_connect() as conn:
++        with conn.cursor() as cur:
++            lock_tx(cur)
++            state = get_state(cur)
++            if state["mode"] == "rollback":
++                conn.commit()
++                return {"status": 409, "body": {"error": {"code": "rolled_back", "message": "migration is in rollback mode"}}}
++            legacy = fetch_legacy()
++            target_origin = load_target_origin(cur)
++            target_legacy = load_target_legacy(cur)
++            expected = build_expected(legacy, target_origin)
++            pending = diff_all(expected, target_legacy)
++            processed, remaining = apply_pending(cur, pending, batch)
++            if any(processed.values()):
++                recompute_target(cur)
++            complete = all(remaining[t] == 0 for t in TABLE_ORDER)
++            cur.execute("UPDATE qh_state SET backfill_complete=%s WHERE id=1", (complete,))
++            conn.commit()
++            return {"status": 200, "body": {"ok": True, "complete": complete, "processed": processed, "remaining": remaining}}
++
++
++MEMBER_FIELDS = ("handle", "display_name", "bio", "status", "joined_at", "rev")
++POST_FIELDS = ("author_id", "body", "visibility", "explicit_tags", "parent_id", "effective_parent_id",
++               "created_at", "updated_at", "version", "deleted_at", "tombstone", "reply_count",
++               "like_count", "tags", "mentions", "client", "lang", "crossposts", "target_dirty")
++
++
++def reconcile():
++    with pg_dict_connect() as conn:
++        with conn.cursor() as cur:
++            lock_tx(cur)
++            state = get_state(cur)
++            if state["mode"] == "rollback":
++                conn.commit()
++                return {"status": 409, "body": {"error": {"code": "rolled_back", "message": "migration is in rollback mode"}}}
++            legacy = fetch_legacy()
++            target_origin = load_target_origin(cur)
++            target_legacy = load_target_legacy(cur)
++            expected = build_expected(legacy, target_origin)
++            mismatches = []
++            checked = {"members": 0, "posts": 0, "likes": 0, "follows": 0}
++
++            def add(entity, key, field):
++                if len(mismatches) < 50:
++                    mismatches.append({"entity": entity, "key": str(key), "field": field})
++
++            exp_m = expected["members"]
++            tgt_m = target_legacy["members"]
++            for mid in sorted(set(exp_m) | set(tgt_m)):
++                if mid in exp_m:
++                    checked["members"] += 1
++                if mid not in tgt_m:
++                    add("member", mid, "missing")
++                elif mid not in exp_m:
++                    add("member", mid, "unexpected")
++                else:
++                    e, t = exp_m[mid], tgt_m[mid]
++                    for f in MEMBER_FIELDS:
++                        if not _same_value(e[f], t[f]):
++                            add("member", mid, f)
++                            break
++            exp_p = expected["posts"]
++            tgt_p = target_legacy["posts"]
++            target_origin_ids = set(int(r["id"]) for r in target_origin["posts"])
++            for pid in sorted((set(exp_p) - target_origin_ids) | set(tgt_p)):
++                if pid in exp_p and pid not in target_origin_ids:
++                    checked["posts"] += 1
++                if pid not in tgt_p:
++                    add("post", pid, "missing")
++                elif pid not in exp_p:
++                    add("post", pid, "unexpected")
++                else:
++                    e, t = exp_p[pid], tgt_p[pid]
++                    first = None
++                    for f in POST_FIELDS:
++                        if not _same_value(e[f], t.get(f)):
++                            first = f
++                            break
++                    if first is None and not _revs_equal(target_legacy["revisions"].get(pid, []), e["revisions"]):
++                        first = "revisions"
++                    if first is not None:
++                        add("post", pid, first)
++            exp_likes = set(k for k, v in expected["likes"].items() if v["origin"] == "legacy")
++            for pair in sorted(exp_likes | target_legacy["likes"]):
++                if pair in exp_likes:
++                    checked["likes"] += 1
++                key = "%d:%d" % pair
++                if pair not in target_legacy["likes"]:
++                    add("like", key, "missing")
++                elif pair not in exp_likes:
++                    add("like", key, "unexpected")
++            exp_follows = set(k for k, v in expected["follows"].items() if v["origin"] == "legacy")
++            for pair in sorted(exp_follows | target_legacy["follows"]):
++                if pair in exp_follows:
++                    checked["follows"] += 1
++                key = "%d:%d" % pair
++                if pair not in target_legacy["follows"]:
++                    add("follow", key, "missing")
++                elif pair not in exp_follows:
++                    add("follow", key, "unexpected")
++            ok = (len(mismatches) == 0)
++            cur.execute("UPDATE qh_state SET reconcile_ok=%s WHERE id=1", (ok,))
++            conn.commit()
++            return {"status": 200, "body": {"ok": ok, "checked": checked, "mismatches": mismatches}}
++
++
++def set_mode(new_mode):
++    with pg_dict_connect() as conn:
++        with conn.cursor() as cur:
++            lock_tx(cur)
++            state = get_state(cur)
++            cur_mode = state["mode"]
++            if new_mode == cur_mode:
++                conn.commit()
++                return {"status": 200, "body": {"ok": True, "mode": new_mode}}
++            allowed = {("dual", "target"), ("dual", "rollback"), ("target", "rollback"), ("rollback", "dual")}
++            if (cur_mode, new_mode) not in allowed:
++                conn.commit()
++                return {"status": 409, "body": {"error": {"code": "invalid_transition", "message": "transition %s->%s not allowed" % (cur_mode, new_mode)}}}
++            if (cur_mode, new_mode) == ("dual", "target") and not (state["backfill_complete"] and state["reconcile_ok"]):
++                conn.commit()
++                return {"status": 409, "body": {"error": {"code": "not_ready", "message": "backfill complete and reconcile ok required"}}}
++            cur.execute("UPDATE qh_state SET mode=%s WHERE id=1", (new_mode,))
++            conn.commit()
++            return {"status": 200, "body": {"ok": True, "mode": new_mode}}
++
++
++def migration_status():
++    with pg_dict_connect() as conn:
++        with conn.cursor() as cur:
++            state = get_state(cur)
++            conn.commit()
++    return {"mode": state["mode"], "backfill_complete": bool(state["backfill_complete"]),
++            "reconcile_ok": bool(state["reconcile_ok"])}
++
++
++def current_mode():
++    try:
++        with pg_connect() as conn:
++            with conn.cursor() as cur:
++                cur.execute("SELECT mode FROM qh_state WHERE id=1")
++                row = cur.fetchone()
++            conn.commit()
++        if row:
++            return row[0]
++    except Exception:
++        pass
++    return "dual"
++

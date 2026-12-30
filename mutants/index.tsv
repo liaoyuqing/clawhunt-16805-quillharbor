@@ -1,0 +1,31 @@
+id	file	group	desc	killed
+M01	canon.py	G2	first-party visibility: unlisted is remapped to private instead of public	True
+M02	canon.py	G2	body canonicalisation stops stripping trailing spaces and tabs	True
+M03	canon.py	G1	ambiguous local times pick the later instant (fold=1)	True
+M04	canon.py	G2	PHP meta decoding falls back to client=web instead of unknown	True
+M05	model.py	G2	parent-graph cycles are not broken at the smallest id	True
+M06	model.py	G1	colliding canonical handles do not receive the _<id> suffix	True
+M07	model.py	G1	anonymized and deleted members keep their original handle	True
+M08	canon.py	G2	body hashtags are extracted inside code blocks and inline code too	True
+M09	model.py	G2	tags are not sorted before being stored	True
+M10	canon.py	G2	mentions are not resolved against the member handle set	True
+M11	model.py	G2	the derived current revision is never appended	True
+M12	store.py	G3	cursor drops the id component so equal timestamps repeat items	True
+M13	store.py	G3	public timeline is ordered ascending	True
+M14	store.py	G3	followers-only posts are readable by any authenticated viewer	True
+M15	store.py	G3	private posts are readable by followers	True
+M16	store.py	G3	user stats count replies as top-level posts and drop reply_count	True
+M17	app.py	G5	setting the current mode again is rejected as invalid_transition instead of a 200 no-op	True
+M18	app.py	G5	cutover to target no longer requires a clean reconcile	True
+M19	writes.py	G4	new posts are stored without canonical body normalisation	True
+M20	writes.py	G4	dual-mode likes are not mirrored into MySQL	True
+M21	writes.py	G6	Idempotency-Key replay creates a second post	True
+M22	reconcile.py	G5	reconcile ignores removed legacy likes	True
+M23	backfill.py	G5	backfill never removes legacy-origin like pairs that left the legacy table	True
+M24	backfill.py	G5	backfill leaves reconcile_ok untouched	True
+M25	writes.py	G5	target-mode edits of legacy-origin posts are allowed	True
+M26	writes.py	G3	deleting a post does not re-parent its descendants	True
+M27	canon.py	G1	display names keep internal whitespace runs	True
+M28	canon.py	G1	bios are not NFKC-normalised	True
+M29	writes.py	G6	concurrent like writes are not serialised per post	True
+M30	store.py	G3	only full pages carry a next cursor? (always returns a cursor when rows exist)	True

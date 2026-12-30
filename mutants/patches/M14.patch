@@ -1,0 +1,6 @@
+--- a/quill/store.py
++++ b/quill/store.py
+-    if post["visibility"] == "followers":
+-        return follows(conn, viewer["id"], post["author_id"])
++    if post["visibility"] == "followers":
++        return True

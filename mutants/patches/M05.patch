@@ -1,0 +1,4 @@
+--- a/quill/model.py
++++ b/quill/model.py
+-            broken.add(min(cycle))
++            broken.add(max(cycle))

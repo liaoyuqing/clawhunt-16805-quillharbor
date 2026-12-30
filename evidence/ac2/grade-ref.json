@@ -1,0 +1,66 @@
+{
+ "label": "ref",
+ "generated_at": "2026-12-30T00:32:07Z",
+ "duration_ms": 140043,
+ "groups_total": 6,
+ "groups_passed": 6,
+ "checks_total": 206,
+ "checks_passed": 206,
+ "groups": [
+  {
+   "group": "G1",
+   "title": "identity, errors and account states",
+   "passed": true,
+   "checks": 26,
+   "failed": 0,
+   "failures": [],
+   "error": null
+  },
+  {
+   "group": "G2",
+   "title": "canonical backfill parity",
+   "passed": true,
+   "checks": 15,
+   "failed": 0,
+   "failures": [],
+   "error": null
+  },
+  {
+   "group": "G3",
+   "title": "visibility, timelines, replies and pagination",
+   "passed": true,
+   "checks": 25,
+   "failed": 0,
+   "failures": [],
+   "error": null
+  },
+  {
+   "group": "G4",
+   "title": "write API and dual-write mirror",
+   "passed": true,
+   "checks": 68,
+   "failed": 0,
+   "failures": [],
+   "error": null
+  },
+  {
+   "group": "G5",
+   "title": "migration control, drift, cutover and rollback",
+   "passed": true,
+   "checks": 51,
+   "failed": 0,
+   "failures": [],
+   "error": null
+  },
+  {
+   "group": "G6",
+   "title": "concurrency, idempotency and reset isolation",
+   "passed": true,
+   "checks": 21,
+   "failed": 0,
+   "failures": [],
+   "error": null
+  }
+ ],
+ "failures": []
+}

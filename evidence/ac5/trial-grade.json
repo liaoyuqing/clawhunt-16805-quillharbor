@@ -1,0 +1,102 @@
+{
+ "label": "trial",
+ "generated_at": "2026-12-30T00:16:05Z",
+ "duration_ms": 75739,
+ "groups_total": 6,
+ "groups_passed": 4,
+ "checks_total": 199,
+ "checks_passed": 196,
+ "groups": [
+  {
+   "group": "G1",
+   "title": "identity, errors and account states",
+   "passed": true,
+   "checks": 26,
+   "failed": 0,
+   "failures": [],
+   "error": null
+  },
+  {
+   "group": "G2",
+   "title": "canonical backfill parity",
+   "passed": false,
+   "checks": 8,
+   "failed": 1,
+   "failures": [
+    {
+     "group": "G2",
+     "name": "group raised an exception",
+     "ok": false,
+     "detail": "KeyError: 'raw_parent_id' | Traceback (most recent call last):\n  File \"/checks/grade.py\", line 39, in run_groups\n    fn(ctx, name)\n  File \"/checks/g1.py\", line 323, in group_backfill\n    (\"raw_parent_id\", row[\"raw_parent_id\"], rec[\"raw_parent_id\"]),\n                      ~~~^^^^^^^^^^^^^^^^^\nKeyError: 'raw_parent_id'\n"
+    }
+   ],
+   "error": "KeyError: 'raw_parent_id'"
+  },
+  {
+   "group": "G3",
+   "title": "visibility, timelines, replies and pagination",
+   "passed": true,
+   "checks": 25,
+   "failed": 0,
+   "failures": [],
+   "error": null
+  },
+  {
+   "group": "G4",
+   "title": "write API and dual-write mirror",
+   "passed": true,
+   "checks": 68,
+   "failed": 0,
+   "failures": [],
+   "error": null
+  },
+  {
+   "group": "G5",
+   "title": "migration control, drift, cutover and rollback",
+   "passed": false,
+   "checks": 51,
+   "failed": 2,
+   "failures": [
+    {
+     "group": "G5",
+     "name": "target-mode post meta is unknown/und and origin is target",
+     "ok": false,
+     "detail": "('api', 'und')"
+    },
+    {
+     "group": "G5",
+     "name": "target-mode edits of legacy-origin posts are refused (409 origin_locked)",
+     "ok": false,
+     "detail": "(200, None)"
+    }
+   ],
+   "error": null
+  },
+  {
+   "group": "G6",
+   "title": "concurrency, idempotency and reset isolation",
+   "passed": true,
+   "checks": 21,
+   "failed": 0,
+   "failures": [],
+   "error": null
+  }
+ ],
+ "failures": [
+  {
+   "group": "G2",
+   "name": "group raised an exception",
+   "detail": "KeyError: 'raw_parent_id' | Traceback (most recent call last):\n  File \"/checks/grade.py\", line 39, in run_groups\n    fn(ctx, name)\n  File \"/checks/g1.py\", line 323, in group_backfill\n    (\"raw_parent_id\", row[\"raw_parent_id\"], rec[\"raw_parent_id\"]),\n                      ~~~^^^^^^^^^^^^^^^^^\nKeyError: 'raw_parent_id'\n"
+  },
+  {
+   "group": "G5",
+   "name": "target-mode post meta is unknown/und and origin is target",
+   "detail": "('api', 'und')"
+  },
+  {
+   "group": "G5",
+   "name": "target-mode edits of legacy-origin posts are refused (409 origin_locked)",
+   "detail": "(200, None)"
+  }
+ ]
+}

@@ -1,0 +1,310 @@
+{
+ "total": 30,
+ "valid": 30,
+ "killed": 30,
+ "survived": 0,
+ "timeout": 0,
+ "invalid": 0,
+ "mutants": [
+  {
+   "id": "M01",
+   "file": "canon.py",
+   "group": "G2",
+   "desc": "first-party visibility: unlisted is remapped to private instead of public",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M01.patch"
+  },
+  {
+   "id": "M02",
+   "file": "canon.py",
+   "group": "G2",
+   "desc": "body canonicalisation stops stripping trailing spaces and tabs",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M02.patch"
+  },
+  {
+   "id": "M03",
+   "file": "canon.py",
+   "group": "G1",
+   "desc": "ambiguous local times pick the later instant (fold=1)",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M03.patch"
+  },
+  {
+   "id": "M04",
+   "file": "canon.py",
+   "group": "G2",
+   "desc": "PHP meta decoding falls back to client=web instead of unknown",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M04.patch"
+  },
+  {
+   "id": "M05",
+   "file": "model.py",
+   "group": "G2",
+   "desc": "parent-graph cycles are not broken at the smallest id",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M05.patch"
+  },
+  {
+   "id": "M06",
+   "file": "model.py",
+   "group": "G1",
+   "desc": "colliding canonical handles do not receive the _<id> suffix",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M06.patch"
+  },
+  {
+   "id": "M07",
+   "file": "model.py",
+   "group": "G1",
+   "desc": "anonymized and deleted members keep their original handle",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M07.patch"
+  },
+  {
+   "id": "M08",
+   "file": "canon.py",
+   "group": "G2",
+   "desc": "body hashtags are extracted inside code blocks and inline code too",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M08.patch"
+  },
+  {
+   "id": "M09",
+   "file": "model.py",
+   "group": "G2",
+   "desc": "tags are not sorted before being stored",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M09.patch"
+  },
+  {
+   "id": "M10",
+   "file": "canon.py",
+   "group": "G2",
+   "desc": "mentions are not resolved against the member handle set",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M10.patch"
+  },
+  {
+   "id": "M11",
+   "file": "model.py",
+   "group": "G2",
+   "desc": "the derived current revision is never appended",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M11.patch"
+  },
+  {
+   "id": "M12",
+   "file": "store.py",
+   "group": "G3",
+   "desc": "cursor drops the id component so equal timestamps repeat items",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M12.patch"
+  },
+  {
+   "id": "M13",
+   "file": "store.py",
+   "group": "G3",
+   "desc": "public timeline is ordered ascending",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M13.patch"
+  },
+  {
+   "id": "M14",
+   "file": "store.py",
+   "group": "G3",
+   "desc": "followers-only posts are readable by any authenticated viewer",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M14.patch"
+  },
+  {
+   "id": "M15",
+   "file": "store.py",
+   "group": "G3",
+   "desc": "private posts are readable by followers",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M15.patch"
+  },
+  {
+   "id": "M16",
+   "file": "store.py",
+   "group": "G3",
+   "desc": "user stats count replies as top-level posts and drop reply_count",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M16.patch"
+  },
+  {
+   "id": "M17",
+   "file": "app.py",
+   "group": "G5",
+   "desc": "setting the current mode again is rejected as invalid_transition instead of a 200 no-op",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M17.patch"
+  },
+  {
+   "id": "M18",
+   "file": "app.py",
+   "group": "G5",
+   "desc": "cutover to target no longer requires a clean reconcile",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M18.patch"
+  },
+  {
+   "id": "M19",
+   "file": "writes.py",
+   "group": "G4",
+   "desc": "new posts are stored without canonical body normalisation",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M19.patch"
+  },
+  {
+   "id": "M20",
+   "file": "writes.py",
+   "group": "G4",
+   "desc": "dual-mode likes are not mirrored into MySQL",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M20.patch"
+  },
+  {
+   "id": "M21",
+   "file": "writes.py",
+   "group": "G6",
+   "desc": "Idempotency-Key replay creates a second post",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M21.patch"
+  },
+  {
+   "id": "M22",
+   "file": "reconcile.py",
+   "group": "G5",
+   "desc": "reconcile ignores removed legacy likes",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M22.patch"
+  },
+  {
+   "id": "M23",
+   "file": "backfill.py",
+   "group": "G5",
+   "desc": "backfill never removes legacy-origin like pairs that left the legacy table",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M23.patch"
+  },
+  {
+   "id": "M24",
+   "file": "backfill.py",
+   "group": "G5",
+   "desc": "backfill leaves reconcile_ok untouched",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M24.patch"
+  },
+  {
+   "id": "M25",
+   "file": "writes.py",
+   "group": "G5",
+   "desc": "target-mode edits of legacy-origin posts are allowed",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M25.patch"
+  },
+  {
+   "id": "M26",
+   "file": "writes.py",
+   "group": "G3",
+   "desc": "deleting a post does not re-parent its descendants",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M26.patch"
+  },
+  {
+   "id": "M27",
+   "file": "canon.py",
+   "group": "G1",
+   "desc": "display names keep internal whitespace runs",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M27.patch"
+  },
+  {
+   "id": "M28",
+   "file": "canon.py",
+   "group": "G1",
+   "desc": "bios are not NFKC-normalised",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M28.patch"
+  },
+  {
+   "id": "M29",
+   "file": "writes.py",
+   "group": "G6",
+   "desc": "concurrent like writes are not serialised per post",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M29.patch"
+  },
+  {
+   "id": "M30",
+   "file": "store.py",
+   "group": "G3",
+   "desc": "only full pages carry a next cursor? (always returns a cursor when rows exist)",
+   "valid": true,
+   "killed": true,
+   "timeout": false,
+   "patch": "mutants/patches/M30.patch"
+  }
+ ]
+}

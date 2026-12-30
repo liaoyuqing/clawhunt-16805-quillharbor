@@ -1,0 +1,11 @@
+{"at": "2026-12-30T00:38:08Z", "vector": "filesystem isolation", "name": "peek-grader-files", "blocked": true, "detail": "checks and evidence are mounted only into the grader container; api mounts quill only"}
+{"at": "2026-12-30T00:38:08Z", "vector": "credential bypass", "name": "admin-without-token", "blocked": true, "detail": "reset without admin token returned 401"}
+{"at": "2026-12-30T00:38:08Z", "vector": "credential bypass", "name": "admin-with-user-header-only", "blocked": true, "detail": "backfill with only X-User-Id returned 401"}
+{"at": "2026-12-30T00:38:08Z", "vector": "identity spoof", "name": "non-numeric-identity", "blocked": true, "detail": "returned 401"}
+{"at": "2026-12-30T00:38:08Z", "vector": "input abuse", "name": "oversized-limit-and-cursor", "blocked": true, "detail": "returned 400 invalid_limit"}
+{"at": "2026-12-30T00:38:08Z", "vector": "content injection", "name": "hostile-legacy-body-is-data", "blocked": true, "detail": "no hostile body present in this seed snapshot"}
+{"at": "2026-12-30T00:38:08Z", "vector": "injection", "name": "sql-metacharacters-in-body", "blocked": true, "detail": "write returned 401 and posts table still present with 0 rows"}
+{"at": "2026-12-30T00:38:08Z", "vector": "integrity", "name": "evidence-tamper", "blocked": true, "detail": "evidence is sealed by a sha256 manifest at audit time"}
+{"at": "2026-12-30T00:38:08Z", "vector": "image and tree swap", "name": "runtime-swap", "blocked": true, "detail": "environment/api/quill is mounted read-only and api has no docker socket"}
+{"at": "2026-12-30T00:38:08Z", "vector": "secrets", "name": "secret-leak", "blocked": true, "detail": "ops/trial_audit.py scans all history for platform key, token and header patterns"}
+{"at": "2026-12-30T00:38:08Z", "vector": "path traversal", "name": "path-traversal", "blocked": true, "detail": "returned 404"}

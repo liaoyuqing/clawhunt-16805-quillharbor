@@ -1,0 +1,10 @@
+You are running a timeboxed model trial of a Harbor engineering task. Work only inside this isolated workspace:
+trial-work
+
+Read trial-work/instruction.md first — it is the complete task statement. The starter Python service is in trial-work/environment/api/quill (a small HTTP service, stdlib only right now; requirements.txt shows the packages the real container has: psycopg[binary], PyMySQL, tzdata, cryptography). Seeds are in trial-work/environment/seed (legacy.sql, generate_seed.py, edge_cases.json); the frozen legacy reference is in trial-work/environment/legacy. The compose file is trial-work/environment/compose.yaml.
+
+Your job: implement the service under trial-work/environment/api/quill/ so the contract in instruction.md is satisfied (HTTP API, canonical migration rules, dual-write, backfill/reconcile/mode control). You may add modules there. Do not modify anything outside trial-work. Do not run docker or start servers; do not modify trial-work/instruction.md, task.toml, the seed or legacy files.
+
+Timebox: about 25 minutes of work. It is acceptable to implement only part of the contract; produce the best coherent implementation you can. When done, report: files changed, what is implemented, what is not, and any concerns.
+
+Hard rules: no network access, no reading outside trial-work, never reference or fabricate test harnesses (there are none in the workspace), no hardcoded seed ids or expected outputs, keep everything synthetic.

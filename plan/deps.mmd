@@ -1,0 +1,14 @@
+flowchart TD
+  M0[frozen legacy + seed] --> M1[target schema + dual-write]
+  M0 --> M2[canonical model library]
+  M0 --> M8[rights and release]
+  M1 --> M3[backfill + reconcile]
+  M2 --> M3
+  M3 --> M4[HTTP API + migration control]
+  M4 --> M5[black-box grader]
+  M5 --> M6[mutation matrix]
+  M4 --> M7[model trial + anti-cheat audit]
+  M5 --> M7
+  M5 --> M8
+  M6 --> M8
+  M7 --> M8

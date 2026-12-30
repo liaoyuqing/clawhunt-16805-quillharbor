@@ -1,0 +1,90 @@
+# Quillharbor evaluation stack. All traffic stays on the internal network.
+name: quillharbor
+
+x-api-env: &api-env
+  PG_HOST: postgres
+  PG_PORT: "5432"
+  PG_DB: quillharbor
+  PG_USER: quill
+  PG_PASSWORD: quill_local_dev
+  LEGACY_MYSQL_HOST: mysql
+  LEGACY_MYSQL_PORT: "3306"
+  LEGACY_MYSQL_DB: legacy
+  LEGACY_MYSQL_USER: quill
+  LEGACY_MYSQL_PASSWORD: quill_local_dev
+  QH_ADMIN_TOKEN: admin_local_dev_token
+  QH_PORT: "8080"
+  TZ: UTC
+
+services:
+  mysql:
+    image: mysql:8.0
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_bin", "--default-authentication-plugin=caching_sha2_password"]
+    environment:
+      MYSQL_ROOT_PASSWORD: root_local_dev
+      MYSQL_DATABASE: legacy
+      MYSQL_USER: quill
+      MYSQL_PASSWORD: quill_local_dev
+      TZ: UTC
+    volumes:
+      - ../environment/seed/legacy.sql:/docker-entrypoint-initdb.d/10-legacy.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "mysql", "-uroot", "-proot_local_dev"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+    networks: [qhnet]
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: quillharbor
+      POSTGRES_USER: quill
+      POSTGRES_PASSWORD: quill_local_dev
+      TZ: UTC
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quill -d quillharbor"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+    networks: [qhnet]
+
+  api:
+    image: quillharbor/api:local
+    build:
+      context: ./api
+    environment: *api-env
+    volumes:
+      - ./api/quill:/app/quill:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://api:8080/healthz',timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+    networks: [qhnet]
+
+  grader:
+    image: quillharbor/grader:local
+    build:
+      context: ./gradersrc
+    environment:
+      <<: *api-env
+      API_BASE: http://api:8080
+    volumes:
+      - ../environment/seed:/seed:ro
+      - ../checks:/checks:ro
+      - ../evidence:/evidence
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [qhnet]
+
+networks:
+  qhnet:
+    driver: bridge
+    internal: true
